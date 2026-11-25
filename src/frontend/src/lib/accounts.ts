@@ -8,6 +8,8 @@
 import { ApiError, isErrorEnvelope, type Fetcher } from './api';
 import type { Account, AuthConfig, CompleteSignUp, StudySpot, UsernameCheck } from './contract';
 
+export type OwnedListing = StudySpot & { listing_status: 'pending' | 'approved' };
+
 async function request<T>(path: string, init: RequestInit, fetcher: Fetcher): Promise<T> {
 	let response: Response;
 	try {
@@ -112,7 +114,7 @@ export function completeSignUp(
 export function listOwnedListings(
 	credentials: Credentials,
 	fetcher: Fetcher = globalThis.fetch
-): Promise<{ items: StudySpot[] }> {
+): Promise<{ items: OwnedListing[] }> {
 	return authenticatedRequest('/api/listings', credentials, {}, fetcher);
 }
 

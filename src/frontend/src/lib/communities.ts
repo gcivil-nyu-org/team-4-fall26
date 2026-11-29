@@ -36,6 +36,7 @@ export type Message = {
 	created_at: string;
 	edited_at: string | null;
 	deleted_at: string | null;
+	hidden_at?: string | null;
 	pinned_at: string | null;
 	reactions: { emoji: string; count: number; me: boolean }[];
 	mine: boolean;
@@ -85,6 +86,7 @@ export type DirectMessage = {
 	created_at: string;
 	edited_at: string | null;
 	deleted_at: string | null;
+	hidden_at?: string | null;
 	mine: boolean;
 };
 
@@ -122,6 +124,10 @@ export async function communityRequest<T>(path: string, method = 'GET', body?: o
 		throw new Error(result?.error?.message ?? `Request failed (${response.status}).`);
 	}
 	return response.status === 204 ? (undefined as T) : await response.json();
+}
+
+export function reportMessage(messagesUrl: string, messageId: number, reason: string) {
+	return communityRequest(`${messagesUrl}/${messageId}/reports`, 'POST', { reason });
 }
 
 export function composeMessage(

@@ -1,14 +1,13 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
-	import { listOwnedListings } from './accounts';
+	import { listOwnedListings, type OwnedListing } from './accounts';
 	import { ApiError } from './api';
-	import type { StudySpot } from './contract';
 	import type { Session, SessionScope } from './session.svelte';
 	import { place, spotPath } from './spot';
 
 	let { session }: { session: Session } = $props();
-	type Listings = { kind: 'loading' | 'error' } | { kind: 'ready'; items: StudySpot[] };
+	type Listings = { kind: 'loading' | 'error' } | { kind: 'ready'; items: OwnedListing[] };
 	let state = $state<Listings>({ kind: 'loading' });
 	let request = 0;
 	$effect(() => {
@@ -57,10 +56,18 @@
 			<ul>
 				{#each state.items as spot (spot.id)}
 					<li>
-						<a href={resolve(`${spotPath(spot.id)}#reviews` as '/')}>
-							<strong>{spot.name}</strong>
-							<span>{place(spot)} · Read reviews</span>
-						</a>
+						{#if spot.listing_status === 'pending'}
+							<div class="pending-listing">
+								<strong>{spot.name}</strong>
+								<span>{place(spot)} · Pending approval</span>
+								<span>Your listing will be public after staff approves it.</span>
+							</div>
+						{:else}
+							<a href={resolve(`${spotPath(spot.id)}#reviews` as '/')}>
+								<strong>{spot.name}</strong>
+								<span>{place(spot)} · Read reviews</span>
+							</a>
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -85,7 +92,8 @@
 	li {
 		border-block-start: 1px solid var(--color-border);
 	}
-	a {
+	a,
+	.pending-listing {
 		display: grid;
 		gap: 2px;
 		padding-block: 12px;

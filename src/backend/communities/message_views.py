@@ -16,6 +16,8 @@ from rest_framework.exceptions import NotFound, PermissionDenied, Throttled
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from studyspot.text import has_visible_text
+
 from .guest_names import guest_name
 from .mentions import targets
 from .models import Channel, Community, Message, Poll, Reaction
@@ -26,6 +28,11 @@ from .views import CommunityView, community_for, guest_id, viewer, visible_chann
 class MessageInput(serializers.Serializer):
     content = serializers.CharField(max_length=2000, trim_whitespace=True)
     reply_to = serializers.IntegerField(min_value=1, required=False)
+
+    def validate_content(self, value: str) -> str:
+        if value and not has_visible_text(value):
+            self.fields["content"].fail("blank")
+        return value
 
 
 class ReactionInput(serializers.Serializer):

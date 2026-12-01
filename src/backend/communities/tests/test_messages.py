@@ -168,3 +168,19 @@ def test_poll_question_is_locked_after_voting(existing_guest_community):
     saved = owner.get(url).data
     assert saved["content"] == "Do you prefer studying alone?"
     assert saved["poll"]["counts"] == [1, 0]
+
+
+def test_owner_cannot_delete_the_only_channel(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channels = f"/communities/{community_id}/channels"
+    channel_id = owner.get(channels).data[0]["id"]
+    messages = f"{channels}/{channel_id}/messages"
+    message = owner.post(messages, {"content": "History stays"})
+    assert message.status_code == 201
+
+    assert owner.delete(f"{channels}/{channel_id}").status_code == 422
+    assert owner.get(channels).data[0]["id"] == channel_id
+    assert owner.get(messages).data["items"][0]["content"] == "History stays"
+
+    other_id = owner.post(channels, {"name": "discussion"}).data["id"]
+    assert owner.delete(f"{channels}/{other_id}").status_code == 204

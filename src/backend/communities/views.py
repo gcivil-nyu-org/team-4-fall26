@@ -462,8 +462,11 @@ class ChannelDetail(CommunityView):
         with transaction.atomic():
             community = get_object_or_404(Community.objects.select_for_update(), pk=community_id)
             require(community, principal(request, community), Action.MANAGE)
-            get_object_or_404(Channel, pk=channel_id, community=community).delete()
-            remaining = list(Channel.objects.filter(community=community).order_by("position", "id"))
+            channel = get_object_or_404(Channel, pk=channel_id, community=community)
+            remaining = list(community.channels.exclude(pk=channel.pk).order_by("position", "id"))
+            if not remaining:
+                raise serializers.ValidationError("Keep at least one channel in the community.")
+            channel.delete()
             for index, channel in enumerate(remaining):
                 channel.position = index
             Channel.objects.bulk_update(remaining, ["position"])

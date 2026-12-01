@@ -41,7 +41,7 @@ describe('the messages inbox', () => {
 		await page.screenshot({ path: '../../test-results/inbox-desktop.png' });
 		await page.getByRole('textbox', { name: 'Find a conversation' }).fill('Alex');
 		await expect.element(page.getByRole('button', { name: /Jamie Lee/ })).not.toBeInTheDocument();
-		await page.getByRole('button', { name: /Alex Kim/ }).click();
+		await page.getByRole('button', { name: /Alex Kim Direct conversation/ }).click();
 		expect(onselect).toHaveBeenCalledWith(conversations[0]);
 		await view.rerender({ selected: conversations[0] });
 		await expect.element(page.getByText('Conversation with Alex Kim')).toBeVisible();
@@ -94,7 +94,7 @@ describe('the messages inbox', () => {
 	});
 	it('returns to communities through its back control', async () => {
 		const { onback } = await setup();
-		await page.getByRole('button', { name: 'Communities', exact: true }).click();
+		await page.getByRole('button', { name: 'Back to Communities', exact: true }).click();
 		await expect.poll(() => onback.mock.calls.length).toBe(1);
 	});
 });

@@ -9,7 +9,7 @@ from django.contrib.auth.hashers import make_password
 from django.db import models, transaction
 from django.db.models import F
 from django.utils import timezone
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
 
 from .models import Ban, Channel, Community, GuestMembership, Invite, Membership, ModerationEvent
 from .permissions import Action, GuestOwner, require, role_for
@@ -19,6 +19,8 @@ MAX_JOINED = 100
 MAX_MEMBERS = 1000
 MAX_CHANNELS = 20
 MAX_INVITES = 10
+UNLOCK_ATTEMPT_LIMIT = 10
+UNLOCK_WINDOW = timedelta(minutes=1)
 
 
 def member_count(community: Community) -> int:
@@ -124,6 +126,20 @@ def create_channel(community: Community, user: object, name: str, password: str 
         position=community.channels.count(),
         password_hash=make_password(password) if password else "",
     )
+
+
+@transaction.atomic
+def reserve_channel_unlock(channel_id: int) -> None:
+    """Share the password-check budget across sessions and API processes."""
+    channel = Channel.objects.select_for_update().filter(pk=channel_id).first()
+    if channel is None:
+        raise NotFound("Channel not found.")
+    now = timezone.now()
+    recent = [attempt for attempt in channel.unlock_attempts if attempt > now - UNLOCK_WINDOW]
+    if len(recent) >= UNLOCK_ATTEMPT_LIMIT:
+        raise Throttled(wait=(min(recent) + UNLOCK_WINDOW - now).total_seconds())
+    channel.unlock_attempts = [*recent, now]
+    channel.save(update_fields=["unlock_attempts"])
 
 
 @transaction.atomic

@@ -17,7 +17,6 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import NotAuthenticated, NotFound, PermissionDenied
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from accounts.authentication import Auth0Authentication
@@ -419,17 +418,7 @@ class Channels(CommunityView):
         )
 
 
-class ChannelUnlockThrottle(SimpleRateThrottle):
-    scope = "channel_unlock"
-    THROTTLE_RATES = {"channel_unlock": "10/min"}
-
-    def get_cache_key(self, request, view):
-        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
-
-
 class ChannelUnlock(CommunityView):
-    throttle_classes = [ChannelUnlockThrottle]
-
     def post(self, request: Request, community_id: int, channel_id: int) -> Response:
         class Passphrase(serializers.Serializer):
             password = serializers.CharField(max_length=72, trim_whitespace=False)
@@ -443,13 +432,15 @@ class ChannelUnlock(CommunityView):
             raise PermissionDenied("Join this community to open its channels.")
         if channel.private and role not in {"owner", "moderator"}:
             raise NotFound("Channel not found.")
+        unlocked = set(request.session.get("unlocked_channels", []))
         if (
             channel.password_hash
             and role not in {"owner", "moderator"}
-            and not check_password(parsed.validated_data["password"], channel.password_hash)
+            and str(channel.pk) not in unlocked
         ):
-            raise PermissionDenied("That passphrase didn’t unlock this channel.")
-        unlocked = set(request.session.get("unlocked_channels", []))
+            services.reserve_channel_unlock(channel.pk)
+            if not check_password(parsed.validated_data["password"], channel.password_hash):
+                raise PermissionDenied("That passphrase didn’t unlock this channel.")
         unlocked.add(str(channel.pk))
         request.session["unlocked_channels"] = sorted(unlocked)
         return Response(

@@ -162,6 +162,9 @@ def start(request: Request, target_key: str, target_name: str) -> Response:
             "second_name": target_name if first == key else own_name,
         },
     )
+    ConversationPreference.objects.filter(
+        conversation=conversation, actor=key, deleted=True
+    ).update(deleted=False)
     return Response(conversation_data(conversation, key), status=201)
 
 

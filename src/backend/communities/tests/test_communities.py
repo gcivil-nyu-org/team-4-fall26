@@ -300,3 +300,21 @@ def test_guest_owner_role_is_visible_to_other_members(existing_guest_community):
     [other_view] = [row for row in second.get(members).data["guest_items"] if not row["is_me"]]
     assert other_view["id"] == owner_row["id"]
     assert other_view["role"] == owner_row["role"] == "owner"
+
+
+def test_member_roster_requires_membership_and_uses_public_names(existing_guest_community):
+    owner, community_id = existing_guest_community
+    roster = f"/communities/{community_id}/members"
+    assert APIClient().get(roster).status_code == 403
+
+    student = get_user_model().objects.create(username="synthetic-provider|example")
+    member = APIClient()
+    member.force_authenticate(user=student)
+    assert member.post(f"/communities/{community_id}/join").status_code == 200
+
+    listed = owner.get(roster)
+    assert listed.status_code == 200
+    assert listed.data["items"][0]["display_name"] == "Member"
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+    assert member.post(messages, {"content": "Hello"}).data["author_name"] == "Member"

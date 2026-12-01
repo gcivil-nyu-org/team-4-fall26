@@ -22,6 +22,7 @@ from .guest_names import guest_name
 from .mentions import targets
 from .models import Channel, Community, DirectMessage, Message, Poll, Reaction
 from .permissions import role_for
+from .public_names import public_account_name
 from .views import CommunityView, community_for, guest_id, viewer, visible_channels
 
 
@@ -155,8 +156,7 @@ def authenticated(request: Request) -> bool:
 
 def author_name(request: Request) -> str:
     if authenticated(request):
-        account = getattr(request.user, "account", None)
-        return account.username if account and account.username else request.user.get_username()
+        return public_account_name(request.user)
     identity = guest_id(request)
     if identity is None:
         raise PermissionDenied("Join this community to send messages.")

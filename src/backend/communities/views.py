@@ -314,6 +314,8 @@ class Leave(CommunityView):
 class Members(CommunityView):
     def get(self, request: Request, community_id: int) -> Response:
         community = community_for(community_id)
+        if role_for(community, viewer(request, community)) == "visitor":
+            raise PermissionDenied("Join this community to see its members.")
         limit, offset = page(request)
         found_accounts = list(
             Membership.objects.filter(community=community)

@@ -655,7 +655,7 @@
 	}
 
 	async function loadMembers(more = false) {
-		if (!selected) return;
+		if (!selected || selected.role === 'visitor') return;
 		if (more && membersLoading) return;
 		const current = ++memberRequest;
 		const communityId = selected.id;

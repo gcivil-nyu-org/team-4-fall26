@@ -3,6 +3,7 @@
 from rest_framework import serializers
 
 from .models import Channel, Community, Membership
+from .public_names import public_account_name
 
 
 class CommunityWriteSerializer(serializers.Serializer):
@@ -75,8 +76,7 @@ class MemberSerializer(serializers.ModelSerializer):
     is_me = serializers.SerializerMethodField()
 
     def get_display_name(self, member: Membership) -> str:
-        account = getattr(member.user, "account", None)
-        return account.username if account and account.username else member.user.get_username()
+        return public_account_name(member.user)
 
     def get_is_me(self, member: Membership) -> bool:
         request = self.context["request"]

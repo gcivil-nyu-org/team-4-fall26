@@ -46,6 +46,7 @@ from .models import (
     RoomMemberState,
 )
 from .permissions import role_for
+from .public_names import public_account_name
 from .views import CommunityView, community_for, guest_id, user_id_for, viewer
 
 
@@ -286,8 +287,7 @@ def member_target(community: Community, target: dict) -> tuple[str, str]:
     ):
         raise NotFound("Community member not found.")
     user = get_user_model().objects.get(pk=user_id)
-    account = getattr(user, "account", None)
-    return f"u:{user_id}", account.username if account and account.username else user.get_username()
+    return f"u:{user_id}", public_account_name(user)
 
 
 class StartFromMember(CommunityView):

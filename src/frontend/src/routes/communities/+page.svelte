@@ -6,7 +6,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { NativeSelect } from '$lib/components/ui/native-select';
 	import { base, resolve } from '$app/paths';
-	import { goto } from '$app/navigation';
+	import { goto, pushState, replaceState } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
 	import * as Card from '$lib/components/ui/card';
 	import X from '@lucide/svelte/icons/x';
@@ -233,7 +233,7 @@
 			if (community.role === 'visitor') {
 				await communityRequest('/communities/' + community.id + '/join', 'POST');
 			}
-			await choose(community.id);
+			await choose(community.id, null, true);
 			if (selected?.id === community.id) {
 				await tick();
 				document.querySelector<HTMLElement>('.content')?.focus();
@@ -246,7 +246,9 @@
 		}
 	}
 
-	async function choose(id: number, channelId?: number | null) {
+	let communitySelection = 0;
+	async function choose(id: number, channelId?: number | null, addHistory = false) {
+		const current = ++communitySelection;
 		channelsOpen = false;
 		membersOpen = false;
 		memberProfile = null;
@@ -258,7 +260,9 @@
 				: '';
 		error = '';
 		try {
-			selected = await communityRequest<Community>(`/communities/${id}`);
+			const community = await communityRequest<Community>(`/communities/${id}`);
+			if (current !== communitySelection) return;
+			selected = community;
 			channelCreateOpen = false;
 			accountPresence = {};
 			guestPresence = {};
@@ -285,11 +289,9 @@
 			guestCount = 0;
 			invites = [];
 			tab = 'main';
-			history.replaceState(
-				null,
-				'',
-				`?id=${id}${activeChannelId ? `&channel=${activeChannelId}` : ''}${hash}`
-			);
+			const target = `?id=${id}${activeChannelId ? `&channel=${activeChannelId}` : ''}${hash}`;
+			if (addHistory) pushState(target, {});
+			else replaceState(target, {});
 			void loadMembers();
 		} catch (cause) {
 			error = message(cause);
@@ -311,11 +313,12 @@
 		void goto(resolve(`/messages?dm=${conversation.id}&${returnContext}`));
 	}
 
-	function goHome() {
+	function goHome(updateHistory = true) {
+		communitySelection++;
 		channelsOpen = false;
 		selected = null;
 		creating = false;
-		history.replaceState(null, '', resolve('/communities'));
+		if (updateHistory) replaceState(resolve('/communities'), {});
 	}
 
 	function showCreate() {
@@ -379,7 +382,7 @@
 		editingChannelId = null;
 		shareLink = '';
 		copyStatus = '';
-		if (selected) history.replaceState(null, '', `?id=${selected.id}&channel=${channelId}`);
+		if (selected) replaceState(`?id=${selected.id}&channel=${channelId}`, {});
 	}
 
 	async function createChannel() {
@@ -626,7 +629,7 @@
 		try {
 			await communityRequest(`/communities/${selected.id}`, 'DELETE');
 			selected = null;
-			history.replaceState(null, '', resolve('/communities'));
+			replaceState(resolve('/communities'), {});
 			await browse();
 		} catch (cause) {
 			error = message(cause);
@@ -952,6 +955,15 @@
 			}
 		}
 		void enter().catch((e) => (accessError = message(e)));
+		function restoreFromHistory() {
+			if (location.pathname !== resolve('/communities')) return;
+			const params = new URL(location.href).searchParams;
+			const id = Number(params.get('id'));
+			if (id) void choose(id, Number(params.get('channel')) || null);
+			else goHome(false);
+		}
+		window.addEventListener('popstate', restoreFromHistory);
+		return () => window.removeEventListener('popstate', restoreFromHistory);
 	});
 </script>
 
@@ -1257,7 +1269,7 @@
 				class:workspace-mode={!!selected}
 			>
 				<header class="room-bar">
-					<button class={chatControls.ghost} onclick={goHome}
+					<button class={chatControls.ghost} onclick={() => goHome()}
 						><ArrowLeft size={17} /> Back to communities</button
 					>
 					{#if selected}<button
@@ -1345,7 +1357,9 @@
 								/>
 								<div class="form-actions">
 									<button class="btn-primary {chatControls.primary}">Create community</button>
-									<button class={chatControls.ghost} type="button" onclick={goHome}>Cancel</button>
+									<button class={chatControls.ghost} type="button" onclick={() => goHome()}
+										>Cancel</button
+									>
 								</div>
 							</form>
 						</div>
@@ -2210,7 +2224,7 @@
 						{error}
 						{theme}
 						ontheme={toggleTheme}
-						onopen={(community) => void choose(community.id)}
+						onopen={(community) => void choose(community.id, null, true)}
 						onjoin={enterFromExplore}
 						oncreate={showCreate}
 						onmessages={openInbox}

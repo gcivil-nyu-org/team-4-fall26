@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { searchSpots } from '$lib/api';
+	import { hasVisibleText } from '$lib/visible-text';
 	import { boardError, fetchBoardTags, tagLabels, type TagKind, type TagView } from '$lib/board';
 
 	let { tags = $bindable([]), disabled = false }: { tags?: TagView[]; disabled?: boolean } =
@@ -62,9 +63,11 @@
 		tags = [...tags, tag];
 		query = '';
 	}
+	const label = $derived(query.normalize('NFKC').trim().replace(/\s+/g, ' '));
+	const canAddText = $derived(kind !== 'spot' && hasVisibleText(label));
+
 	function addText() {
-		if (kind === 'spot' || !query.trim()) return;
-		const label = query.normalize('NFKC').trim().replace(/\s+/g, ' ');
+		if (!canAddText) return;
 		add({ kind, value: label, label, available: true });
 	}
 </script>
@@ -119,7 +122,7 @@
 			/>
 		</div>
 		{#if kind !== 'spot'}
-			<button type="button" disabled={!query.trim() || tags.length >= 10} onclick={addText}
+			<button type="button" disabled={!canAddText || tags.length >= 10} onclick={addText}
 				>Add tag</button
 			>
 		{/if}

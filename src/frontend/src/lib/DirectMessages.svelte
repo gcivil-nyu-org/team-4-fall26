@@ -121,6 +121,8 @@
 	}
 	let matches = $state<Pick<DirectMessage, 'id' | 'author_name' | 'content'>[]>([]);
 	let hasOlder = $state(false);
+	let loadingOlder = $state(false);
+	let preserveHistory = false;
 	let content = $state('');
 	let replyTo = $state<DirectMessage | null>(null);
 	let editingId = $state<number | null>(null);
@@ -212,8 +214,8 @@
 			);
 			const shouldFollow = following;
 			const merged = mergeMessages(messages, page.updates);
-			hasOlder ||= merged.length > 250;
-			messages = merged.slice(-250);
+			if (!preserveHistory) hasOlder ||= merged.length > 250;
+			messages = preserveHistory ? merged : merged.slice(-250);
 			await tick();
 			if (current === generation && shouldFollow) {
 				bottom();
@@ -232,18 +234,24 @@
 	}
 
 	async function older() {
-		if (!messages.length) return;
+		if (loadingOlder || !hasOlder || !messages.length) return;
+		loadingOlder = true;
+		preserveHistory = true;
+		const current = generation;
 		try {
 			const oldHeight = scroller.scrollHeight;
 			const page = await communityRequest<{ items: DirectMessage[]; has_more: boolean }>(
 				`${base()}?before=${messages[0].id}`
 			);
-			messages = [...page.items, ...messages];
+			if (current !== generation) return;
+			messages = mergeMessages(page.items, messages);
 			hasOlder = page.has_more;
 			await tick();
 			scroller.scrollTop += scroller.scrollHeight - oldHeight;
 		} catch (cause) {
-			error = problem(cause);
+			if (current === generation) error = problem(cause);
+		} finally {
+			if (current === generation) loadingOlder = false;
 		}
 	}
 
@@ -305,6 +313,9 @@
 		void conversation.id;
 		messages = [];
 		hasOlder = false;
+		loadingOlder = false;
+		preserveHistory = false;
+		cursor = null;
 		void load();
 		const timer = window.setInterval(() => void refresh(), 3000);
 		return () => {
@@ -400,8 +411,10 @@
 			if (following) void readVisible();
 		}}
 	>
-		{#if hasOlder}<button class="older {chatControls.ghost}" onclick={() => void older()}
-				>Load older messages</button
+		{#if hasOlder}<button
+				class="older {chatControls.ghost}"
+				onclick={() => void older()}
+				disabled={loadingOlder}>Load older messages</button
 			>{/if}
 		{#each messages as message, index (message.id)}
 			{#if index === 0 || dateLabel(messages[index - 1].created_at) !== dateLabel(message.created_at)}<div

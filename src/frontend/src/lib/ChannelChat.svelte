@@ -53,6 +53,8 @@
 
 	let messages = $state<Message[]>([]);
 	let hasOlder = $state(false);
+	let loadingOlder = $state(false);
+	let preserveHistory = false;
 	let content = $state('');
 	let replyTo = $state<Message | null>(null);
 	let editingId = $state<number | null>(null);
@@ -199,8 +201,8 @@
 			const previous = cursor;
 			cursor = page.after;
 			const merged = mergeMessages(messages, page.updates);
-			hasOlder ||= merged.length > 250;
-			messages = merged.slice(-250);
+			if (!preserveHistory) hasOlder ||= merged.length > 250;
+			messages = preserveHistory ? merged : merged.slice(-250);
 			if (
 				cursor > previous &&
 				messageList &&
@@ -219,19 +221,26 @@
 	}
 
 	async function older() {
-		if (!messages.length) return;
+		if (loadingOlder || !hasOlder || !messages.length) return;
+		loadingOlder = true;
+		preserveHistory = true;
+		const current = generation;
 		const scrollEl = messageList;
 		const prevScrollHeight = scrollEl?.scrollHeight ?? 0;
 		try {
 			const page = await communityRequest<{ items: Message[]; has_more: boolean }>(
 				`${base()}/messages?before=${messages[0].id}`
 			);
-			messages = [...page.items, ...messages];
+			if (current !== generation) return;
+			messages = mergeMessages(page.items, messages);
 			hasOlder = page.has_more;
 			await tick();
-			if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight - prevScrollHeight;
+			if (current === generation && scrollEl)
+				scrollEl.scrollTop = scrollEl.scrollHeight - prevScrollHeight;
 		} catch (cause) {
-			error = problem(cause);
+			if (current === generation) error = problem(cause);
+		} finally {
+			if (current === generation) loadingOlder = false;
 		}
 	}
 
@@ -357,6 +366,9 @@
 		void channel.id;
 		messages = [];
 		hasOlder = false;
+		loadingOlder = false;
+		preserveHistory = false;
+		cursor = null;
 		results = pins = null;
 		showSearch = false;
 		showPinsPanel = false;
@@ -459,8 +471,10 @@
 	{:else}
 		<div class="messages" bind:this={messageList} aria-live="polite">
 			{#if hasOlder}
-				<button class="load-older {chatControls.ghost}" onclick={() => void older()}
-					>Load older messages</button
+				<button
+					class="load-older {chatControls.ghost}"
+					onclick={() => void older()}
+					disabled={loadingOlder}>Load older messages</button
 				>
 			{/if}
 			{#if !messages.length && !hasOlder}

@@ -293,6 +293,8 @@
 				);
 			} else {
 				messages = messages.map((item) => (item.id === changed.id ? changed : item));
+				if (suffix === '/pin' && method === 'DELETE' && pins)
+					pins = pins.filter((item) => item.id !== changed.id);
 			}
 			if (method === 'PATCH') editingId = null;
 			error = '';
@@ -462,6 +464,14 @@
 							<time>{formatTime(item.created_at)}</time>
 						</div>
 						<p>{item.content}</p>
+						{#if results === null && (role === 'owner' || role === 'moderator')}
+							<button
+								class={chatControls.ghost}
+								onclick={() => void change(item, 'DELETE', '/pin')}
+							>
+								Unpin message
+							</button>
+						{/if}
 					</div>
 				{:else}
 					<p class="empty">No messages found.</p>
@@ -632,6 +642,7 @@
 						<div class="msg-actions" role="toolbar" aria-label="Message actions">
 							<MessageActions
 								{message}
+								canPin={role === 'owner' || role === 'moderator'}
 								onaction={(action) => handleMessageAction(message, action)}
 								onreact={(emoji) => void change(message, 'POST', '/reactions', { emoji })}
 							/>

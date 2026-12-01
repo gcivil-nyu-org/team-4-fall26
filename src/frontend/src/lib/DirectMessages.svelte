@@ -378,6 +378,7 @@
 			<h3>Pinned messages</h3>
 			{#each pins as item (item.id)}<p>
 					<strong>{item.author_name}</strong> · {item.content}
+					<button class={chatControls.ghost} onclick={() => void pin(item)}>Unpin message</button>
 				</p>{:else}<p>No pinned messages yet.</p>{/each}
 		</section>
 	{:else if panel === 'search'}<section class="dm-panel">

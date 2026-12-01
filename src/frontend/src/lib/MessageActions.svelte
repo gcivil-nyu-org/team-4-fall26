@@ -12,10 +12,12 @@
 
 	let {
 		message,
+		canPin = true,
 		onaction,
 		onreact
 	}: {
 		message: DirectMessage;
+		canPin?: boolean;
 		onaction: (action: 'reply' | 'pin' | 'thread' | 'unread' | 'edit' | 'delete') => void;
 		onreact: (emoji: string) => void;
 	} = $props();
@@ -124,9 +126,11 @@
 	<div class="menu-section">
 		<button onclick={() => act('reply')}><Reply size={16} />Reply</button>
 		<button onclick={() => act('thread')}><MessagesSquare size={16} />Open thread</button>
-		<button onclick={() => act('pin')}
-			><Pin size={16} />{message.pinned_at ? 'Unpin message' : 'Pin message'}</button
-		>
+		{#if canPin}
+			<button onclick={() => act('pin')}
+				><Pin size={16} />{message.pinned_at ? 'Unpin message' : 'Pin message'}</button
+			>
+		{/if}
 		<EmojiPicker
 			reaction
 			label="More reactions"

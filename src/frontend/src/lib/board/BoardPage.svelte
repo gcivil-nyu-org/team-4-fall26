@@ -37,6 +37,7 @@
 	let loading = $state(true);
 	let error = $state('');
 	let notice = $state('');
+	let publishedPostId = $state<number | null>(null);
 	let q = $state('');
 	let subject = $state('');
 	let university = $state('');
@@ -129,10 +130,12 @@
 		const post = await createBoardPost(draft);
 		if (!alive) return;
 		notice = 'Post published.';
+		publishedPostId = post.id;
 		await goto(boardUrl(filters, post.id));
 	}
 	async function deleted() {
 		notice = 'Post deleted.';
+		publishedPostId = null;
 		await goto(boardUrl(filters));
 	}
 </script>
@@ -144,10 +147,18 @@
 		<button type="button" onclick={loadAccess}>Retry board access</button>
 	</div>
 {/if}
-{#if notice}<p role="status">{notice}</p>{/if}
+{#if notice && (publishedPostId === null || postId === publishedPostId)}
+	<p role="status">{notice}</p>
+{/if}
 {#if postParam !== null}
 	{#if postId && Number.isSafeInteger(postId)}
-		{#key postId}<BoardDetail {postId} {access} {filters} ondeleted={deleted} />{/key}
+		{#key postId}<BoardDetail
+				{postId}
+				{access}
+				{filters}
+				onedit={() => (notice = '')}
+				ondeleted={deleted}
+			/>{/key}
 	{:else}
 		<h1>Post not found</h1>
 		<p>This post link is not valid.</p>

@@ -23,11 +23,13 @@
 		postId,
 		access,
 		filters,
+		onedit,
 		ondeleted
 	}: {
 		postId: number;
 		access: BoardAccess | null;
 		filters: BoardFilters;
+		onedit: () => void;
 		ondeleted: () => Promise<void>;
 	} = $props();
 	let post = $state<BoardPost | null>(null);
@@ -111,7 +113,11 @@
 				{#if post.can_edit && access}<button
 						type="button"
 						disabled={deleting}
-						onclick={() => (editing = true)}>Edit post</button
+						onclick={() => {
+							editing = true;
+							notice = '';
+							onedit();
+						}}>Edit post</button
 					>{/if}
 				{#if post.can_delete}<button type="button" disabled={deleting} onclick={remove}
 						>{deleting ? 'Deleting post…' : 'Delete post'}</button

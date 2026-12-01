@@ -326,7 +326,7 @@ class Members(CommunityView):
             ).order_by("joined_at", "id")[offset : offset + limit + 1]
         )
         current_guest = guest_id(request)
-        owns_as_guest = community_id in request.session.get("guest_communities", [])
+        owner_guest_id = community.guest_owner_id if community.owner_id is None else ""
         return Response(
             {
                 "items": MemberSerializer(
@@ -337,9 +337,7 @@ class Members(CommunityView):
                     {
                         "id": guest.pk,
                         "display_name": guest_name(guest.guest_id),
-                        "role": "owner"
-                        if owns_as_guest and guest.guest_id == current_guest
-                        else "member",
+                        "role": "owner" if guest.guest_id == owner_guest_id else "member",
                         "is_me": guest.guest_id == current_guest,
                     }
                     for guest in found_guests[:limit]

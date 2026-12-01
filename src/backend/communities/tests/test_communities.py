@@ -288,3 +288,15 @@ def test_preview_does_not_join_or_consume_invite_and_demo_can_be_disabled(
         assert session.get("/dms").status_code == 401
         assert session.post(f"/communities/{community}/join").status_code == 401
         assert session.post(path + "/redeem").status_code == 401
+
+
+def test_guest_owner_role_is_visible_to_other_members(existing_guest_community):
+    owner, community_id = existing_guest_community
+    second = APIClient()
+    assert second.post(f"/communities/{community_id}/join").status_code == 200
+
+    members = f"/communities/{community_id}/members"
+    [owner_row] = [row for row in owner.get(members).data["guest_items"] if row["is_me"]]
+    [other_view] = [row for row in second.get(members).data["guest_items"] if not row["is_me"]]
+    assert other_view["id"] == owner_row["id"]
+    assert other_view["role"] == owner_row["role"] == "owner"

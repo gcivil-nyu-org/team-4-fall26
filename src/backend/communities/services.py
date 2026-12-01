@@ -60,7 +60,7 @@ def create_community(user: object, data: dict) -> Community:
 
 @transaction.atomic
 def create_guest_community(data: dict, guest_id: str, expires_at: datetime) -> Community:
-    community = Community.objects.create(**data)
+    community = Community.objects.create(guest_owner_id=guest_id, **data)
     GuestMembership.objects.create(community=community, guest_id=guest_id, expires_at=expires_at)
     Channel.objects.create(community=community, name="general")
     return community
@@ -263,7 +263,8 @@ def transfer(community: Community, actor: object, target_id: object) -> None:
     if Community.objects.filter(owner_id=target_id).count() >= MAX_OWNED:
         raise ValidationError("This member already owns the maximum number of communities.")
     community.owner_id = target_id
-    community.save(update_fields=["owner"])
+    community.guest_owner_id = ""
+    community.save(update_fields=["owner", "guest_owner_id"])
     member.role = Membership.Role.MEMBER
     member.save(update_fields=["role"])
     ModerationEvent.objects.create(

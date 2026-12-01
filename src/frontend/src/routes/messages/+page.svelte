@@ -193,8 +193,8 @@
 		async function initialize() {
 			try {
 				const access = await communityRequest<{ guest_preview: boolean }>('/communities/access');
+				await session.start();
 				if (!access.guest_preview) {
-					await session.start();
 					if (session.status === 'signed-out') {
 						await session.logIn(location.pathname + location.search + location.hash);
 						return;

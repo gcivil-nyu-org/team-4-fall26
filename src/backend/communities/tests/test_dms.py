@@ -80,3 +80,29 @@ def test_people_search_returns_only_other_shared_members(existing_guest_communit
     assert owner.post(f"/communities/{community_id}/dms", person["target"]).status_code == 201
     assert member.get(path).data["items"] == []
     assert APIClient().get(path).data["items"] == []
+
+
+def test_starting_a_deleted_conversation_restores_it_for_the_caller(existing_guest_community):
+    owner, community_id = existing_guest_community
+    other = APIClient()
+    assert other.post(f"/communities/{community_id}/join").status_code == 200
+    [guest] = [
+        m
+        for m in owner.get(f"/communities/{community_id}/members").data["guest_items"]
+        if not m["is_me"]
+    ]
+    start = f"/communities/{community_id}/dms"
+    target = {"guest_member_id": guest["id"]}
+    original = owner.post(start, target)
+    assert original.status_code == 201
+    conversation_id = original.data["id"]
+    url = f"/dms/{conversation_id}"
+    assert owner.post(f"{url}/messages", {"content": "Original history"}).status_code == 201
+    assert owner.delete(f"{url}/preferences").status_code == 204
+    assert other.delete(f"{url}/preferences").status_code == 204
+
+    assert owner.post(start, target).data["id"] == conversation_id
+    assert owner.get(url).status_code == 200
+    assert owner.get(f"{url}/messages").data["items"][0]["content"] == "Original history"
+    assert owner.get("/dms").data["items"][0]["id"] == conversation_id
+    assert other.get(url).status_code == 404

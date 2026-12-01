@@ -137,3 +137,62 @@ def test_slowmode_deadline_is_per_member(existing_guest_community):
         "Independent clock",
         "At deadline",
     ]
+
+
+def test_poll_choices_are_distinct_ignoring_case(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+    poll = {"content": "Where should we study?", "options": ["Library", "library", "Cafe"]}
+
+    duplicate = owner.post(messages, poll, format="json")
+    assert duplicate.status_code == 422
+    assert "distinct choices" in duplicate.data["error"]["details"][0]["message"]
+
+    distinct = owner.post(messages, {**poll, "options": ["Library", "Cafe"]}, format="json")
+    assert distinct.status_code == 201
+    assert distinct.data["poll"]["options"] == ["Library", "Cafe"]
+
+
+def test_poll_question_is_locked_after_voting(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+    poll = owner.post(messages, {"content": "Alone?", "options": ["Yes", "No"]}, format="json")
+    url = f"{messages}/{poll.data['id']}"
+
+    assert owner.patch(url, {"content": "Do you prefer studying alone?"}).status_code == 200
+    assert owner.put(f"{url}/vote", {"choice": 0}).data["counts"] == [1, 0]
+    edit = owner.patch(url, {"content": "Do you prefer studying in groups?"})
+    assert edit.status_code == 422
+    saved = owner.get(url).data
+    assert saved["content"] == "Do you prefer studying alone?"
+    assert saved["poll"]["counts"] == [1, 0]
+
+
+def test_owner_cannot_delete_the_only_channel(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channels = f"/communities/{community_id}/channels"
+    channel_id = owner.get(channels).data[0]["id"]
+    messages = f"{channels}/{channel_id}/messages"
+    message = owner.post(messages, {"content": "History stays"})
+    assert message.status_code == 201
+
+    assert owner.delete(f"{channels}/{channel_id}").status_code == 422
+    assert owner.get(channels).data[0]["id"] == channel_id
+    assert owner.get(messages).data["items"][0]["content"] == "History stays"
+
+    other_id = owner.post(channels, {"name": "discussion"}).data["id"]
+    assert owner.delete(f"{channels}/{other_id}").status_code == 204
+
+
+@pytest.mark.parametrize("message", ["   ", "\u200b", "\u115f", "\u2800"])
+def test_chat_rejects_invisible_text(existing_guest_community, message):
+    owner, community_id = existing_guest_community
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+
+    assert owner.post(messages, {"content": message}).status_code == 422
+    sent = owner.post(messages, {"content": "👨‍👩‍👧"})
+    assert sent.status_code == 201
+    assert owner.patch(f"{messages}/{sent.data['id']}", {"content": message}).status_code == 422

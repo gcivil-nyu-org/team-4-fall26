@@ -24,6 +24,7 @@ from .message_views import (
     authenticated,
     author_name,
     channel_for,
+    check_poll_edit,
     download,
     member_role,
     poll_data,
@@ -45,6 +46,7 @@ from .models import (
     RoomMemberState,
 )
 from .permissions import role_for
+from .public_names import public_account_name
 from .views import CommunityView, community_for, guest_id, user_id_for, viewer
 
 
@@ -161,6 +163,9 @@ def start(request: Request, target_key: str, target_name: str) -> Response:
             "second_name": target_name if first == key else own_name,
         },
     )
+    ConversationPreference.objects.filter(
+        conversation=conversation, actor=key, deleted=True
+    ).update(deleted=False)
     return Response(conversation_data(conversation, key), status=201)
 
 
@@ -282,8 +287,7 @@ def member_target(community: Community, target: dict) -> tuple[str, str]:
     ):
         raise NotFound("Community member not found.")
     user = get_user_model().objects.get(pk=user_id)
-    account = getattr(user, "account", None)
-    return f"u:{user_id}", account.username if account and account.username else user.get_username()
+    return f"u:{user_id}", public_account_name(user)
 
 
 class StartFromMember(CommunityView):
@@ -465,10 +469,11 @@ class DirectMessageDetail(CommunityView):
             return download(message)
         return Response(direct_message_data(message, key))
 
+    @transaction.atomic
     def patch(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
         try:
-            message = DirectMessage.objects.get(
+            message = DirectMessage.objects.select_for_update(of=("self",)).get(
                 pk=message_id, conversation=conversation, deleted_at__isnull=True
             )
         except DirectMessage.DoesNotExist as exc:
@@ -477,6 +482,7 @@ class DirectMessageDetail(CommunityView):
             raise PermissionDenied("Only the author can edit this message.")
         parsed = MessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
+        check_poll_edit(message, parsed.validated_data["content"])
         message.content = parsed.validated_data["content"]
         message.edited_at = timezone.now()
         message.save(update_fields=["content", "edited_at"])

@@ -7,12 +7,11 @@ in with, so that the frontend build carries no environment of its own.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from django.conf import settings
 from django.db import IntegrityError, models, transaction
-from django.db.models import TextField
-from django.db.models.functions import Cast
+from django.db.models.expressions import RawSQL
 from rest_framework import status
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -92,6 +91,19 @@ class StudentProfileView(APIView):
         )
 
 
+def shared_list_contains(field: Literal["courses", "topics"], term: str) -> models.Q:
+    return models.Q(visible_fields__contains=[field]) & models.Q(
+        RawSQL(
+            f"""EXISTS (
+                SELECT 1 FROM jsonb_array_elements_text("{field}") AS entry(value)
+                WHERE strpos(upper(entry.value), upper(%s)) > 0
+            )""",
+            (term,),
+            output_field=models.BooleanField(),
+        )
+    )
+
+
 class StudentDirectoryView(APIView):
     authentication_classes = [Auth0Authentication]
     permission_classes = [IsAuthenticated]
@@ -122,19 +134,11 @@ class StudentDirectoryView(APIView):
             )
             .select_related("account")
             .exclude(account__user=request.user)
-            .annotate(
-                courses_text=Cast("courses", output_field=TextField()),
-                topics_text=Cast("topics", output_field=TextField()),
-            )
         )
         if course:
-            profiles = profiles.filter(
-                visible_fields__contains=["courses"], courses_text__icontains=course
-            )
+            profiles = profiles.filter(shared_list_contains("courses", course))
         if topic:
-            profiles = profiles.filter(
-                visible_fields__contains=["topics"], topics_text__icontains=topic
-            )
+            profiles = profiles.filter(shared_list_contains("topics", topic))
         if spot_id:
             profiles = profiles.filter(
                 visible_fields__contains=["study_spot_id"], study_spot_id=spot_id
@@ -146,14 +150,8 @@ class StudentDirectoryView(APIView):
                     models.Q(visible_fields__contains=["school"])
                     & models.Q(school__icontains=query)
                 )
-                | (
-                    models.Q(visible_fields__contains=["courses"])
-                    & models.Q(courses_text__icontains=query)
-                )
-                | (
-                    models.Q(visible_fields__contains=["topics"])
-                    & models.Q(topics_text__icontains=query)
-                )
+                | shared_list_contains("courses", query)
+                | shared_list_contains("topics", query)
             )
         latitude, longitude = (
             request.query_params.get("latitude"),

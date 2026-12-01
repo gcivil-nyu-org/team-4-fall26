@@ -23,17 +23,20 @@
 		postId,
 		access,
 		filters,
+		onedit,
 		ondeleted
 	}: {
 		postId: number;
 		access: BoardAccess | null;
 		filters: BoardFilters;
+		onedit: () => void;
 		ondeleted: () => Promise<void>;
 	} = $props();
 	let post = $state<BoardPost | null>(null);
 	let loading = $state(true);
 	let error = $state('');
 	let editing = $state(false);
+	let commentDraft = $state('');
 	let deleting = $state(false);
 	let notice = $state('');
 	let alive = true;
@@ -110,7 +113,11 @@
 				{#if post.can_edit && access}<button
 						type="button"
 						disabled={deleting}
-						onclick={() => (editing = true)}>Edit post</button
+						onclick={() => {
+							editing = true;
+							notice = '';
+							onedit();
+						}}>Edit post</button
 					>{/if}
 				{#if post.can_delete}<button type="button" disabled={deleting} onclick={remove}
 						>{deleting ? 'Deleting post…' : 'Delete post'}</button
@@ -124,6 +131,6 @@
 				/>
 			{/if}
 		</article>
-		<BoardComments {postId} {access} onchange={() => void load(true)} />
+		<BoardComments {postId} {access} bind:draft={commentDraft} onchange={() => void load(true)} />
 	{/if}
 {/if}

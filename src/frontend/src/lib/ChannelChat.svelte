@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasVisibleText } from '$lib/visible-text';
 	import { chatControls } from '$lib/chatControls';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import SearchMessages from './SearchMessages.svelte';
@@ -52,6 +53,8 @@
 
 	let messages = $state<Message[]>([]);
 	let hasOlder = $state(false);
+	let loadingOlder = $state(false);
+	let preserveHistory = false;
 	let content = $state('');
 	let replyTo = $state<Message | null>(null);
 	let editingId = $state<number | null>(null);
@@ -198,8 +201,8 @@
 			const previous = cursor;
 			cursor = page.after;
 			const merged = mergeMessages(messages, page.updates);
-			hasOlder ||= merged.length > 250;
-			messages = merged.slice(-250);
+			if (!preserveHistory) hasOlder ||= merged.length > 250;
+			messages = preserveHistory ? merged : merged.slice(-250);
 			if (
 				cursor > previous &&
 				messageList &&
@@ -218,26 +221,36 @@
 	}
 
 	async function older() {
-		if (!messages.length) return;
+		if (loadingOlder || !hasOlder || !messages.length) return;
+		loadingOlder = true;
+		preserveHistory = true;
+		const current = generation;
 		const scrollEl = messageList;
 		const prevScrollHeight = scrollEl?.scrollHeight ?? 0;
 		try {
 			const page = await communityRequest<{ items: Message[]; has_more: boolean }>(
 				`${base()}/messages?before=${messages[0].id}`
 			);
-			messages = [...page.items, ...messages];
+			if (current !== generation) return;
+			messages = mergeMessages(page.items, messages);
 			hasOlder = page.has_more;
 			await tick();
-			if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight - prevScrollHeight;
+			if (current === generation && scrollEl)
+				scrollEl.scrollTop = scrollEl.scrollHeight - prevScrollHeight;
 		} catch (cause) {
-			error = problem(cause);
+			if (current === generation) error = problem(cause);
+		} finally {
+			if (current === generation) loadingOlder = false;
 		}
 	}
 
 	async function send() {
-		if ((!content.trim() && !files?.length) || sending) return;
+		if ((!hasVisibleText(content) && !files?.length) || sending) return;
 		sending = true;
-		const body = { content: content.trim(), ...(replyTo ? { reply_to: replyTo.id } : {}) };
+		const body = {
+			content: hasVisibleText(content) ? content.trim() : '',
+			...(replyTo ? { reply_to: replyTo.id } : {})
+		};
 		try {
 			const message = await communityRequest<Message>(
 				`${base()}/messages`,
@@ -259,7 +272,7 @@
 		}
 	}
 
-	async function change(message: Message, method: string, suffix = '', body?: object) {
+	async function change(message: Pick<Message, 'id'>, method: string, suffix = '', body?: object) {
 		try {
 			const changed = await communityRequest<Message>(
 				`${base()}/messages/${message.id}${suffix}`,
@@ -280,6 +293,8 @@
 				);
 			} else {
 				messages = messages.map((item) => (item.id === changed.id ? changed : item));
+				if (suffix === '/pin' && method === 'DELETE' && pins)
+					pins = pins.filter((item) => item.id !== changed.id);
 			}
 			if (method === 'PATCH') editingId = null;
 			error = '';
@@ -353,6 +368,9 @@
 		void channel.id;
 		messages = [];
 		hasOlder = false;
+		loadingOlder = false;
+		preserveHistory = false;
+		cursor = null;
 		results = pins = null;
 		showSearch = false;
 		showPinsPanel = false;
@@ -446,6 +464,14 @@
 							<time>{formatTime(item.created_at)}</time>
 						</div>
 						<p>{item.content}</p>
+						{#if results === null && (role === 'owner' || role === 'moderator')}
+							<button
+								class={chatControls.ghost}
+								onclick={() => void change(item, 'DELETE', '/pin')}
+							>
+								Unpin message
+							</button>
+						{/if}
 					</div>
 				{:else}
 					<p class="empty">No messages found.</p>
@@ -455,8 +481,10 @@
 	{:else}
 		<div class="messages" bind:this={messageList} aria-live="polite">
 			{#if hasOlder}
-				<button class="load-older {chatControls.ghost}" onclick={() => void older()}
-					>Load older messages</button
+				<button
+					class="load-older {chatControls.ghost}"
+					onclick={() => void older()}
+					disabled={loadingOlder}>Load older messages</button
 				>
 			{/if}
 			{#if !messages.length && !hasOlder}
@@ -570,7 +598,7 @@
 								></Textarea>
 								<div class="edit-actions">
 									<span class="hint">Enter to save · Escape to cancel</span>
-									<button class={chatControls.ghost} disabled={!draft.trim()}>Save</button>
+									<button class={chatControls.ghost} disabled={!hasVisibleText(draft)}>Save</button>
 									<button
 										class={chatControls.ghost}
 										type="button"
@@ -614,6 +642,7 @@
 						<div class="msg-actions" role="toolbar" aria-label="Message actions">
 							<MessageActions
 								{message}
+								canPin={role === 'owner' || role === 'moderator'}
 								onaction={(action) => handleMessageAction(message, action)}
 								onreact={(emoji) => void change(message, 'POST', '/reactions', { emoji })}
 							/>
@@ -732,7 +761,7 @@
 				disabled={channel.archived ||
 					(channel.read_only && role === 'member') ||
 					sending ||
-					(!content.trim() && !files?.length)}
+					(!hasVisibleText(content) && !files?.length)}
 				onclick={() => void send()}
 				aria-label="Send message"
 			>
@@ -1146,7 +1175,10 @@
 			grid-column: 2/-1;
 			opacity: 1;
 			pointer-events: auto;
-			flex-wrap: wrap;
+			justify-self: end;
+		}
+		.message .msg-actions > :global(:not(.action-trigger, [popover])) {
+			display: none;
 		}
 	}
 	/* Floating action toolbar */

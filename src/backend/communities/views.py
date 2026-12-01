@@ -17,7 +17,6 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import NotAuthenticated, NotFound, PermissionDenied
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
 from accounts.authentication import Auth0Authentication
@@ -314,6 +313,8 @@ class Leave(CommunityView):
 class Members(CommunityView):
     def get(self, request: Request, community_id: int) -> Response:
         community = community_for(community_id)
+        if role_for(community, viewer(request, community)) == "visitor":
+            raise PermissionDenied("Join this community to see its members.")
         limit, offset = page(request)
         found_accounts = list(
             Membership.objects.filter(community=community)
@@ -326,7 +327,7 @@ class Members(CommunityView):
             ).order_by("joined_at", "id")[offset : offset + limit + 1]
         )
         current_guest = guest_id(request)
-        owns_as_guest = community_id in request.session.get("guest_communities", [])
+        owner_guest_id = community.guest_owner_id if community.owner_id is None else ""
         return Response(
             {
                 "items": MemberSerializer(
@@ -337,9 +338,7 @@ class Members(CommunityView):
                     {
                         "id": guest.pk,
                         "display_name": guest_name(guest.guest_id),
-                        "role": "owner"
-                        if owns_as_guest and guest.guest_id == current_guest
-                        else "member",
+                        "role": "owner" if guest.guest_id == owner_guest_id else "member",
                         "is_me": guest.guest_id == current_guest,
                     }
                     for guest in found_guests[:limit]
@@ -419,17 +418,7 @@ class Channels(CommunityView):
         )
 
 
-class ChannelUnlockThrottle(SimpleRateThrottle):
-    scope = "channel_unlock"
-    THROTTLE_RATES = {"channel_unlock": "10/min"}
-
-    def get_cache_key(self, request, view):
-        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
-
-
 class ChannelUnlock(CommunityView):
-    throttle_classes = [ChannelUnlockThrottle]
-
     def post(self, request: Request, community_id: int, channel_id: int) -> Response:
         class Passphrase(serializers.Serializer):
             password = serializers.CharField(max_length=72, trim_whitespace=False)
@@ -443,13 +432,15 @@ class ChannelUnlock(CommunityView):
             raise PermissionDenied("Join this community to open its channels.")
         if channel.private and role not in {"owner", "moderator"}:
             raise NotFound("Channel not found.")
+        unlocked = set(request.session.get("unlocked_channels", []))
         if (
             channel.password_hash
             and role not in {"owner", "moderator"}
-            and not check_password(parsed.validated_data["password"], channel.password_hash)
+            and str(channel.pk) not in unlocked
         ):
-            raise PermissionDenied("That passphrase didn’t unlock this channel.")
-        unlocked = set(request.session.get("unlocked_channels", []))
+            services.reserve_channel_unlock(channel.pk)
+            if not check_password(parsed.validated_data["password"], channel.password_hash):
+                raise PermissionDenied("That passphrase didn’t unlock this channel.")
         unlocked.add(str(channel.pk))
         request.session["unlocked_channels"] = sorted(unlocked)
         return Response(
@@ -462,8 +453,11 @@ class ChannelDetail(CommunityView):
         with transaction.atomic():
             community = get_object_or_404(Community.objects.select_for_update(), pk=community_id)
             require(community, principal(request, community), Action.MANAGE)
-            get_object_or_404(Channel, pk=channel_id, community=community).delete()
-            remaining = list(Channel.objects.filter(community=community).order_by("position", "id"))
+            channel = get_object_or_404(Channel, pk=channel_id, community=community)
+            remaining = list(community.channels.exclude(pk=channel.pk).order_by("position", "id"))
+            if not remaining:
+                raise serializers.ValidationError("Keep at least one channel in the community.")
+            channel.delete()
             for index, channel in enumerate(remaining):
                 channel.position = index
             Channel.objects.bulk_update(remaining, ["position"])

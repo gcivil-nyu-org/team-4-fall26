@@ -12,10 +12,12 @@
 
 	let {
 		message,
+		canPin = true,
 		onaction,
 		onreact
 	}: {
 		message: DirectMessage;
+		canPin?: boolean;
 		onaction: (action: 'reply' | 'pin' | 'thread' | 'unread' | 'edit' | 'delete') => void;
 		onreact: (emoji: string) => void;
 	} = $props();
@@ -73,11 +75,11 @@
 			panel.style.top = Math.max(12, above ? origin.top - height - 6 : origin.bottom + 6) + 'px';
 			panel.style.transformOrigin = above ? 'bottom right' : 'top right';
 		}
-		if (!motion || fromContextMenu) panel.querySelector<HTMLButtonElement>('button')?.focus();
+		panel.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
 	}
 	function act(action: Parameters<typeof onaction>[0]) {
 		panel.hidePopover();
-		trigger.focus();
+		trigger.focus({ preventScroll: true });
 		onaction(action);
 	}
 </script>
@@ -107,7 +109,7 @@
 			event.preventDefault();
 			event.stopPropagation();
 			panel.hidePopover();
-			trigger.focus();
+			trigger.focus({ preventScroll: true });
 		}
 	}}
 >
@@ -116,7 +118,7 @@
 				aria-label={'React with ' + emoji}
 				onclick={() => {
 					panel.hidePopover();
-					trigger.focus();
+					trigger.focus({ preventScroll: true });
 					onreact(emoji);
 				}}>{emoji}</button
 			>{/each}
@@ -124,9 +126,11 @@
 	<div class="menu-section">
 		<button onclick={() => act('reply')}><Reply size={16} />Reply</button>
 		<button onclick={() => act('thread')}><MessagesSquare size={16} />Open thread</button>
-		<button onclick={() => act('pin')}
-			><Pin size={16} />{message.pinned_at ? 'Unpin message' : 'Pin message'}</button
-		>
+		{#if canPin}
+			<button onclick={() => act('pin')}
+				><Pin size={16} />{message.pinned_at ? 'Unpin message' : 'Pin message'}</button
+			>
+		{/if}
 		<EmojiPicker
 			reaction
 			label="More reactions"
@@ -172,6 +176,10 @@
 		outline: 2px solid var(--accent);
 		outline-offset: 2px;
 	}
+	.message-actions:popover-open {
+		pointer-events: auto;
+	}
+
 	.message-actions {
 		position: fixed;
 		inset: auto;

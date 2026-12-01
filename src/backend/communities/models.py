@@ -16,6 +16,7 @@ class Community(models.Model):
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True
     )
+    guest_owner_id = models.CharField(max_length=32, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -67,6 +68,7 @@ class Channel(models.Model):
     position = models.PositiveSmallIntegerField(default=0)
     private = models.BooleanField(default=False)
     password_hash = models.CharField(max_length=128, blank=True)
+    unlock_attempts = ArrayField(models.DateTimeField(), default=list, size=10, editable=False)
     read_only = models.BooleanField(default=False)
     slowmode_seconds = models.PositiveIntegerField(default=0)
     topic = models.CharField(max_length=256, blank=True)

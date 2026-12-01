@@ -193,8 +193,8 @@
 		async function initialize() {
 			try {
 				const access = await communityRequest<{ guest_preview: boolean }>('/communities/access');
+				await session.start();
 				if (!access.guest_preview) {
-					await session.start();
 					if (session.status === 'signed-out') {
 						await session.logIn(location.pathname + location.search + location.hash);
 						return;
@@ -228,7 +228,7 @@
 <svelte:head
 	><title>Messages · StudySpot</title><meta name="robots" content="noindex" /></svelte:head
 >
-<div class="site-navigation" data-theme={theme} bind:clientHeight={headerHeight}>
+<div class="site-navigation" bind:clientHeight={headerHeight}>
 	<SiteHeader />
 </div>
 <main
@@ -392,9 +392,6 @@
 	.site-navigation {
 		padding-inline: clamp(10px, 3vw, 40px);
 		background: white;
-	}
-	.site-navigation[data-theme='dark'] {
-		background: #20211d;
 	}
 	.messages-screen {
 		height: calc(100dvh - var(--site-header-height));

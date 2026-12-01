@@ -20,6 +20,18 @@ function handler(event) {
 	var request = event.request;
 	var uri = request.uri;
 
+	// Profile URLs used a path segment before this route was prerendered.
+	// Redirect first so the browser and its Back history get the canonical URL.
+	var legacyProfile = /^\/people\/([a-zA-Z0-9_-]+)\/?$/.exec(uri);
+	if (legacyProfile && legacyProfile[1] !== 'profile') {
+		return {
+			statusCode: 302,
+			headers: {
+				location: { value: '/people/profile?username=' + encodeURIComponent(legacyProfile[1]) }
+			}
+		};
+	}
+
 	if (uri === '/' || uri.endsWith('/')) {
 		request.uri = uri + 'index.html';
 		return request;

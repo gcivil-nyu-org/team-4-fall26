@@ -6,7 +6,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { NativeSelect } from '$lib/components/ui/native-select';
 	import { base, resolve } from '$app/paths';
-	import { goto } from '$app/navigation';
+	import { goto, pushState, replaceState } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
 	import * as Card from '$lib/components/ui/card';
 	import X from '@lucide/svelte/icons/x';
@@ -233,7 +233,7 @@
 			if (community.role === 'visitor') {
 				await communityRequest('/communities/' + community.id + '/join', 'POST');
 			}
-			await choose(community.id);
+			await choose(community.id, null, true);
 			if (selected?.id === community.id) {
 				await tick();
 				document.querySelector<HTMLElement>('.content')?.focus();
@@ -246,7 +246,9 @@
 		}
 	}
 
-	async function choose(id: number, channelId?: number | null) {
+	let communitySelection = 0;
+	async function choose(id: number, channelId?: number | null, addHistory = false) {
+		const current = ++communitySelection;
 		channelsOpen = false;
 		membersOpen = false;
 		memberProfile = null;
@@ -258,7 +260,9 @@
 				: '';
 		error = '';
 		try {
-			selected = await communityRequest<Community>(`/communities/${id}`);
+			const community = await communityRequest<Community>(`/communities/${id}`);
+			if (current !== communitySelection) return;
+			selected = community;
 			channelCreateOpen = false;
 			accountPresence = {};
 			guestPresence = {};
@@ -285,11 +289,10 @@
 			guestCount = 0;
 			invites = [];
 			tab = 'main';
-			history.replaceState(
-				null,
-				'',
-				`?id=${id}${activeChannelId ? `&channel=${activeChannelId}` : ''}${hash}`
-			);
+			const target =
+				`/communities?id=${id}${activeChannelId ? `&channel=${activeChannelId}` : ''}${hash}` as const;
+			if (addHistory) pushState(resolve(target), {});
+			else replaceState(resolve(target), {});
 			void loadMembers();
 		} catch (cause) {
 			error = message(cause);
@@ -311,11 +314,12 @@
 		void goto(resolve(`/messages?dm=${conversation.id}&${returnContext}`));
 	}
 
-	function goHome() {
+	function goHome(updateHistory = true) {
+		communitySelection++;
 		channelsOpen = false;
 		selected = null;
 		creating = false;
-		history.replaceState(null, '', resolve('/communities'));
+		if (updateHistory) replaceState(resolve('/communities'), {});
 	}
 
 	function showCreate() {
@@ -379,7 +383,7 @@
 		editingChannelId = null;
 		shareLink = '';
 		copyStatus = '';
-		if (selected) history.replaceState(null, '', `?id=${selected.id}&channel=${channelId}`);
+		if (selected) replaceState(resolve(`/communities?id=${selected.id}&channel=${channelId}`), {});
 	}
 
 	async function createChannel() {
@@ -626,7 +630,7 @@
 		try {
 			await communityRequest(`/communities/${selected.id}`, 'DELETE');
 			selected = null;
-			history.replaceState(null, '', resolve('/communities'));
+			replaceState(resolve('/communities'), {});
 			await browse();
 		} catch (cause) {
 			error = message(cause);
@@ -652,7 +656,7 @@
 	}
 
 	async function loadMembers(more = false) {
-		if (!selected) return;
+		if (!selected || selected.role === 'visitor') return;
 		if (more && membersLoading) return;
 		const current = ++memberRequest;
 		const communityId = selected.id;
@@ -925,7 +929,7 @@
 		async function enter() {
 			const access = await communityRequest<{ guest_preview: boolean }>('/communities/access');
 			guestPreview = access.guest_preview;
-			if (!guestPreview) await session.start();
+			await session.start();
 			if (!guestPreview && session.status === 'signed-out') {
 				session.logIn(location.pathname + location.search + location.hash);
 				return;
@@ -952,6 +956,15 @@
 			}
 		}
 		void enter().catch((e) => (accessError = message(e)));
+		function restoreFromHistory() {
+			if (location.pathname !== resolve('/communities')) return;
+			const params = new URL(location.href).searchParams;
+			const id = Number(params.get('id'));
+			if (id) void choose(id, Number(params.get('channel')) || null);
+			else goHome(false);
+		}
+		window.addEventListener('popstate', restoreFromHistory);
+		return () => window.removeEventListener('popstate', restoreFromHistory);
 	});
 </script>
 
@@ -982,12 +995,7 @@
 	<meta name="description" content="Find and create public study communities." />
 </svelte:head>
 
-<div
-	class="site-navigation"
-	class:workspace-active={!!selected}
-	data-theme={theme}
-	bind:clientHeight={headerHeight}
->
+<div class="site-navigation" class:workspace-active={!!selected} bind:clientHeight={headerHeight}>
 	<SiteHeader />
 </div>
 <div class="shell chat-shell" data-theme={theme} style:--site-header-height={headerHeight + 'px'}>
@@ -1257,8 +1265,11 @@
 				class:workspace-mode={!!selected}
 			>
 				<header class="room-bar">
-					<button class={chatControls.ghost} onclick={goHome}
-						><ArrowLeft size={17} /> Back to communities</button
+					<button
+						class={chatControls.ghost}
+						aria-label="Back to communities"
+						onclick={() => goHome()}
+						><ArrowLeft size={17} /> <span class="room-label">Back to communities</span></button
 					>
 					{#if selected}<button
 							class="chat-icon mobile-nav {chatControls.icon}"
@@ -1274,8 +1285,8 @@
 									document.querySelector<HTMLElement>('#channel-navigation button')?.focus();
 							}}><Hash size={18} /></button
 						>{/if}
-					<button class={chatControls.ghost} onclick={openInbox}
-						><MessagesSquare size={17} /> Direct messages</button
+					<button class={chatControls.ghost} aria-label="Direct messages" onclick={openInbox}
+						><MessagesSquare size={17} /> <span class="room-label">Direct messages</span></button
 					>
 					<div class="app-controls">
 						{#if selected}<button
@@ -1289,8 +1300,8 @@
 								}}><Users size={18} /></button
 							>{/if}<ChatInbox /><button
 							class="chat-icon {chatControls.icon}"
-							aria-label={'Switch to ' + (theme === 'light' ? 'dark' : 'light') + ' theme'}
-							title="Switch theme"
+							aria-label={'Switch to ' + (theme === 'light' ? 'dark' : 'light') + ' chat theme'}
+							title="Switch chat theme"
 							onclick={toggleTheme}
 							>{#if theme === 'light'}<Moon size={18} />{:else}<Sun size={18} />{/if}</button
 						>
@@ -1345,7 +1356,9 @@
 								/>
 								<div class="form-actions">
 									<button class="btn-primary {chatControls.primary}">Create community</button>
-									<button class={chatControls.ghost} type="button" onclick={goHome}>Cancel</button>
+									<button class={chatControls.ghost} type="button" onclick={() => goHome()}
+										>Cancel</button
+									>
 								</div>
 							</form>
 						</div>
@@ -2210,7 +2223,7 @@
 						{error}
 						{theme}
 						ontheme={toggleTheme}
-						onopen={(community) => void choose(community.id)}
+						onopen={(community) => void choose(community.id, null, true)}
 						onjoin={enterFromExplore}
 						oncreate={showCreate}
 						onmessages={openInbox}
@@ -2238,26 +2251,9 @@
 		padding: 0 clamp(10px, 3vw, 40px);
 		background: white;
 	}
-	.site-navigation[data-theme='dark'] {
-		--site-menu-bg: #2b2d31;
-		--site-menu-border: #41434a;
-		background: #1e1f22;
-		--color-brand-hover: #a4acff;
-	}
 	.site-navigation.workspace-active {
 		background: #f7f5ef;
 		--color-brand-hover: #386b58;
-	}
-	.site-navigation.workspace-active[data-theme='dark'] {
-		background: #1d201b;
-		--site-menu-bg: #242620;
-		--site-menu-border: #3a3e36;
-		--color-brand-hover: #b2d4bb;
-	}
-	.site-navigation[data-theme='dark'] :global(.nav-link) {
-		background: #2b2d31;
-		color: #f2f3f5;
-		border-color: #41434a;
 	}
 	.community-pop {
 		position: fixed;
@@ -3585,6 +3581,19 @@
 		padding: 0 1rem;
 		border-bottom: 1px solid var(--sb-border);
 		font-size: 0.85rem;
+	}
+	@media (max-width: 640px) {
+		.room-bar {
+			flex-wrap: wrap;
+			gap: 0.25rem;
+			padding-inline: 0.5rem;
+		}
+		.room-bar .app-controls {
+			margin-inline-start: auto;
+		}
+		.room-label {
+			display: none;
+		}
 	}
 	.room-bar :global(details[open]) {
 		background: var(--panel);

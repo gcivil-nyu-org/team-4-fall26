@@ -994,12 +994,7 @@
 	<meta name="description" content="Find and create public study communities." />
 </svelte:head>
 
-<div
-	class="site-navigation"
-	class:workspace-active={!!selected}
-	data-theme={theme}
-	bind:clientHeight={headerHeight}
->
+<div class="site-navigation" class:workspace-active={!!selected} bind:clientHeight={headerHeight}>
 	<SiteHeader />
 </div>
 <div class="shell chat-shell" data-theme={theme} style:--site-header-height={headerHeight + 'px'}>
@@ -1304,8 +1299,8 @@
 								}}><Users size={18} /></button
 							>{/if}<ChatInbox /><button
 							class="chat-icon {chatControls.icon}"
-							aria-label={'Switch to ' + (theme === 'light' ? 'dark' : 'light') + ' theme'}
-							title="Switch theme"
+							aria-label={'Switch to ' + (theme === 'light' ? 'dark' : 'light') + ' chat theme'}
+							title="Switch chat theme"
 							onclick={toggleTheme}
 							>{#if theme === 'light'}<Moon size={18} />{:else}<Sun size={18} />{/if}</button
 						>
@@ -2255,26 +2250,9 @@
 		padding: 0 clamp(10px, 3vw, 40px);
 		background: white;
 	}
-	.site-navigation[data-theme='dark'] {
-		--site-menu-bg: #2b2d31;
-		--site-menu-border: #41434a;
-		background: #1e1f22;
-		--color-brand-hover: #a4acff;
-	}
 	.site-navigation.workspace-active {
 		background: #f7f5ef;
 		--color-brand-hover: #386b58;
-	}
-	.site-navigation.workspace-active[data-theme='dark'] {
-		background: #1d201b;
-		--site-menu-bg: #242620;
-		--site-menu-border: #3a3e36;
-		--color-brand-hover: #b2d4bb;
-	}
-	.site-navigation[data-theme='dark'] :global(.nav-link) {
-		background: #2b2d31;
-		color: #f2f3f5;
-		border-color: #41434a;
 	}
 	.community-pop {
 		position: fixed;

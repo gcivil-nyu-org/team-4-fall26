@@ -137,3 +137,18 @@ def test_slowmode_deadline_is_per_member(existing_guest_community):
         "Independent clock",
         "At deadline",
     ]
+
+
+def test_poll_choices_are_distinct_ignoring_case(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+    poll = {"content": "Where should we study?", "options": ["Library", "library", "Cafe"]}
+
+    duplicate = owner.post(messages, poll, format="json")
+    assert duplicate.status_code == 422
+    assert "distinct choices" in duplicate.data["error"]["details"][0]["message"]
+
+    distinct = owner.post(messages, {**poll, "options": ["Library", "Cafe"]}, format="json")
+    assert distinct.status_code == 201
+    assert distinct.data["poll"]["options"] == ["Library", "Cafe"]

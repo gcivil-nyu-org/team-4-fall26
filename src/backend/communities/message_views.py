@@ -44,8 +44,9 @@ class NewMessageInput(MessageInput):
         upload = attrs.get("file")
         if upload and upload.size > 2 * 1024 * 1024:
             raise serializers.ValidationError("Attachments must be 2 MiB or smaller.")
-        if "options" in attrs and (
-            not attrs["content"] or len(set(attrs["options"])) != len(attrs["options"])
+        options = attrs.get("options")
+        if options is not None and (
+            not attrs["content"] or len({option.casefold() for option in options}) != len(options)
         ):
             raise serializers.ValidationError("Enter a poll question and distinct choices.")
         if not upload and not attrs["content"]:

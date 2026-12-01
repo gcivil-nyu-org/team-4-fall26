@@ -85,6 +85,11 @@ class TestCreating:
             {"id": "facdb:bobst"},
             {"subway_station": "Bleecker St"},
             {"latitude": 91},
+            {"latitude": 51.5074, "longitude": -0.1278},
+            {"name": "x" * 121},
+            {"address": "x" * 201},
+            {"opening_hours": "x" * 301},
+            {"neighborhood": "Unknown place"},
             {"borough": "Hoboken"},
             {"category": "coffee shop"},
             {"category": "public_library"},
@@ -147,3 +152,27 @@ class TestOwnership:
 
         assert client_for(owner).delete(f"/listings/{imported.pk}").status_code == 404
         assert StudySpot.objects.filter(pk=imported.pk).exists()
+
+
+def test_listing_does_not_move_neighborhood_centre(owner):
+    location = {**LISTING, "neighborhood": "Greenwich Village"}
+    StudySpot.objects.create(
+        id="fixture:neighborhood-centre",
+        name="Local library",
+        category="public_library",
+        borough="Manhattan",
+        neighborhood=location["neighborhood"],
+        latitude=location["latitude"],
+        longitude=location["longitude"],
+    )
+    client = client_for(owner)
+    listing = client.post("/listings", location, format="json")
+    assert listing.status_code == 201
+    url = f"/listings/{listing.data['id']}"
+    assert client.patch(url, {"latitude": 51.5074}, format="json").status_code == 422
+    assert client.patch(url, {"latitude": 40.9}, format="json").status_code == 200
+
+    response = APIClient().get("/spots", {"near_neighborhood": "Greenwich Village"})
+    assert response.status_code == 200
+    assert response.data["items"][0]["id"] == "fixture:neighborhood-centre"
+    assert response.data["items"][0]["distance_metres"] == 0

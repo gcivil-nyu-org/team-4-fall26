@@ -141,7 +141,7 @@ Results are ordered by name, then by identifier. Because the identifier is uniqu
 | `university` | string | — | Case-insensitive exact match. Spots with no curated campus affiliation are excluded. |
 | `near_lat` | number | — | Latitude to order by distance from, between -90 and 90. Requires `near_lng`. |
 | `near_lng` | number | — | Longitude to order by distance from, between -180 and 180. Requires `near_lat`. |
-| `near_neighborhood` | string | — | Order by distance from the mean position of this neighborhood's spots. Case-insensitive exact match. Cannot be combined with `near_lat` and `near_lng`. |
+| `near_neighborhood` | string | — | Order by distance from the mean position of this neighborhood's imported spots. Case-insensitive exact match. Cannot be combined with `near_lat` and `near_lng`. |
 | `limit` | integer | `20` | Page size, between 1 and 100. |
 | `offset` | integer | `0` | Rows to skip before the page starts. |
 
@@ -193,7 +193,7 @@ The items are shortened here; each carries every summary field as well.
 
 **Only the order changes.** The filters narrow first, exactly as they do without a point, and `total` counts the same set. The page is ordered by the exact distance and then by identifier, so two spots that round to the same metre still come out in a fixed order and paging stays total, as it is alphabetically. `0` is a coordinate rather than an absence, and the bounds are inclusive: `?near_lat=90&near_lng=-180` is accepted.
 
-`near_neighborhood` orders from the mean position of every spot in that neighborhood, matched like the `neighborhood` filter — case-insensitive and exact, so `Greenwich` does not stand in for `Greenwich Village`. It is a mean of points rather than a geographic centre: it leans towards wherever the spots cluster, and for a neighborhood split by water it can fall in the water. **It orders rather than filters.** Spots in other neighborhoods are still returned, after the nearer ones; add the `neighborhood` filter as well to keep only that neighborhood. The centre is worked out from every spot in the neighborhood, not only the ones the other filters leave, so it is a place rather than a result and does not move as filters change.
+`near_neighborhood` orders from the mean position of imported spots in that neighborhood, matched like the `neighborhood` filter — case-insensitive and exact, so `Greenwich` does not stand in for `Greenwich Village`. It is a mean of points rather than a geographic centre: it leans towards wherever the spots cluster, and for a neighborhood split by water it can fall in the water. **It orders rather than filters.** Spots in other neighborhoods are still returned, after the nearer ones; add the `neighborhood` filter as well to keep only that neighborhood. The centre is worked out from every spot in the neighborhood, not only the ones the other filters leave, so it is a place rather than a result and does not move as filters change.
 
 ```shell
 curl --fail 'http://localhost:7501/spots?near_neighborhood=greenwich%20village&no_purchase_needed=true'
@@ -550,7 +550,7 @@ benefit.
 
 A business account can list its own study space. A listing is an ordinary spot to every reader: it appears in `GET /spots`, search and facets, in the same summary shape, with an identifier prefixed `listing:`. The owner is not part of that shape.
 
-`POST /listings` takes a JSON body with `name`, `category`, `borough`, `latitude` and `longitude`, and optionally `address`, `neighborhood`, `no_purchase_needed`, `indoor_seating`, `venue_wifi` and `opening_hours`. `PATCH /listings/{id}` takes any subset of the same fields. Both answer with the spot summary. Any other field is rejected with a 422, including the ones the importer derives from city data, such as `subway_station` or `free_public_wifi`. Those stay at their defaults for a listing.
+`POST /listings` takes a JSON body with `name`, `category`, `borough`, `latitude` and `longitude`, and optionally `address`, `neighborhood`, `no_purchase_needed`, `indoor_seating`, `venue_wifi` and `opening_hours`. `PATCH /listings/{id}` takes any subset of the same fields. Both answer with the spot summary. Coordinates must fall within the New York City bounding box. A supplied neighborhood must match an imported neighborhood in the chosen borough. The name, address, and opening hours are limited to 120, 200, and 300 characters respectively. Any other field is rejected with a 422, including the ones the importer derives from city data, such as `subway_station` or `free_public_wifi`. Those stay at their defaults for a listing.
 
 ```shell
 curl -X POST http://localhost:7501/listings \

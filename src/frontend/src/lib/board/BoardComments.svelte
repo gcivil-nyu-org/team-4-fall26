@@ -85,7 +85,11 @@
 
 	async function save(event: SubmitEvent, comment: BoardComment) {
 		event.preventDefault();
-		if (mutating !== null || !editBody.trim()) return;
+		if (mutating !== null) return;
+		if (!editBody.trim()) {
+			mutationError = 'Enter a comment before saving.';
+			return;
+		}
 		mutating = comment.id;
 		mutationError = '';
 		try {
@@ -149,6 +153,9 @@
 								<textarea
 									id={`${id}-edit-${comment.id}`}
 									bind:value={editBody}
+									oninput={() => {
+										if (mutationError === 'Enter a comment before saving.') mutationError = '';
+									}}
 									maxlength={access?.limits.comment ?? 3000}
 									rows="4"
 									required
@@ -158,8 +165,13 @@
 								<button type="submit" disabled={mutating !== null}
 									>{mutating === comment.id ? 'Saving comment…' : 'Save comment'}</button
 								>
-								<button type="button" disabled={mutating !== null} onclick={() => (editing = null)}
-									>Cancel edit</button
+								<button
+									type="button"
+									disabled={mutating !== null}
+									onclick={() => {
+										editing = null;
+										mutationError = '';
+									}}>Cancel edit</button
 								>
 							</div>
 						</form>

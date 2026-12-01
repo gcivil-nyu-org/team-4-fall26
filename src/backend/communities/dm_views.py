@@ -25,6 +25,7 @@ from .message_views import (
     author_name,
     channel_for,
     download,
+    edit_message_content,
     member_role,
     poll_data,
     poll_fields,
@@ -465,10 +466,11 @@ class DirectMessageDetail(CommunityView):
             return download(message)
         return Response(direct_message_data(message, key))
 
+    @transaction.atomic
     def patch(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
         try:
-            message = DirectMessage.objects.get(
+            message = DirectMessage.objects.select_for_update().get(
                 pk=message_id, conversation=conversation, deleted_at__isnull=True
             )
         except DirectMessage.DoesNotExist as exc:
@@ -477,9 +479,7 @@ class DirectMessageDetail(CommunityView):
             raise PermissionDenied("Only the author can edit this message.")
         parsed = MessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
-        message.content = parsed.validated_data["content"]
-        message.edited_at = timezone.now()
-        message.save(update_fields=["content", "edited_at"])
+        edit_message_content(message, parsed.validated_data["content"])
         return Response(direct_message_data(message, key))
 
     def delete(self, request: Request, conversation_id: int, message_id: int) -> Response:

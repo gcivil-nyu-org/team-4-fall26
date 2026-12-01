@@ -152,3 +152,19 @@ def test_poll_choices_are_distinct_ignoring_case(existing_guest_community):
     distinct = owner.post(messages, {**poll, "options": ["Library", "Cafe"]}, format="json")
     assert distinct.status_code == 201
     assert distinct.data["poll"]["options"] == ["Library", "Cafe"]
+
+
+def test_poll_question_is_locked_after_voting(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+    poll = owner.post(messages, {"content": "Alone?", "options": ["Yes", "No"]}, format="json")
+    url = f"{messages}/{poll.data['id']}"
+
+    assert owner.patch(url, {"content": "Do you prefer studying alone?"}).status_code == 200
+    assert owner.put(f"{url}/vote", {"choice": 0}).data["counts"] == [1, 0]
+    edit = owner.patch(url, {"content": "Do you prefer studying in groups?"})
+    assert edit.status_code == 422
+    saved = owner.get(url).data
+    assert saved["content"] == "Do you prefer studying alone?"
+    assert saved["poll"]["counts"] == [1, 0]

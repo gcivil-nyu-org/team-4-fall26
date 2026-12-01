@@ -18,7 +18,7 @@ from rest_framework.response import Response
 
 from .guest_names import guest_name
 from .mentions import targets
-from .models import Channel, Community, Message, Poll, Reaction
+from .models import Channel, Community, DirectMessage, Message, Poll, Reaction
 from .permissions import role_for
 from .views import CommunityView, community_for, guest_id, viewer, visible_channels
 
@@ -85,6 +85,17 @@ def poll_data(message, key):
         if vote.actor == key:
             mine = vote.choice
     return {"options": message.poll.options, "counts": counts, "mine": mine}
+
+
+def edit_message_content(message: Message | DirectMessage, content: str) -> None:
+    """Change a locked message after checking for votes under the same lock."""
+    if message.poll_id and content != message.content and message.poll.votes.exists():
+        raise serializers.ValidationError(
+            "The poll question cannot be changed after voting starts."
+        )
+    message.content = content
+    message.edited_at = timezone.now()
+    message.save(update_fields=["content", "edited_at"])
 
 
 def download(message):
@@ -279,21 +290,23 @@ class MessageDetail(CommunityView):
             return download(message)
         return Response(message_data(request, message, role))
 
+    @transaction.atomic
     def patch(
         self, request: Request, community_id: int, channel_id: int, message_id: int
     ) -> Response:
         channel = channel_for(community_id, channel_id)
         role = member_role(request, channel)
-        message = message_for(channel, message_id)
-        if message.deleted_at:
-            raise NotFound("Message not found.")
+        message = get_object_or_404(
+            Message.objects.select_for_update(),
+            pk=message_id,
+            channel=channel,
+            deleted_at__isnull=True,
+        )
         if not is_author(request, message):
             raise PermissionDenied("Only the author can edit this message.")
         parsed = MessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
-        message.content = parsed.validated_data["content"]
-        message.edited_at = timezone.now()
-        message.save(update_fields=["content", "edited_at"])
+        edit_message_content(message, parsed.validated_data["content"])
         return Response(message_data(request, message, role))
 
     def delete(

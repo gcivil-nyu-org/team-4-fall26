@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasVisibleText } from '$lib/visible-text';
 	import { chatControls } from '$lib/chatControls';
 	import { Input } from '$lib/components/ui/input';
 	import Settings from '@lucide/svelte/icons/settings';
@@ -247,7 +248,7 @@
 	}
 
 	async function send() {
-		if ((!content.trim() && !files?.length) || sending) return;
+		if ((!hasVisibleText(content) && !files?.length) || sending) return;
 		sending = true;
 		const animate = pointerSend;
 		pointerSend = false;
@@ -459,7 +460,8 @@
 							>
 								<Input aria-label="Edit direct message" maxlength={2000} bind:value={draft} />
 								<div>
-									<button class={chatControls.ghost} disabled={!draft.trim()}>Save</button><button
+									<button class={chatControls.ghost} disabled={!hasVisibleText(draft)}>Save</button
+									><button
 										class={chatControls.ghost}
 										type="button"
 										onclick={() => (editingId = null)}>Cancel</button
@@ -571,7 +573,7 @@
 		/>
 		<EmojiPicker onpick={(v) => (content += v)} /><button
 			class={chatControls.icon}
-			disabled={(!content.trim() && !files?.length) || sending}
+			disabled={(!hasVisibleText(content) && !files?.length) || sending}
 			onpointerdown={() => (pointerSend = true)}
 			onpointercancel={() => (pointerSend = false)}
 			aria-label="Send message"><Send size={18} /></button

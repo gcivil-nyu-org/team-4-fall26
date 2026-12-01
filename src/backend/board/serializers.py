@@ -4,13 +4,13 @@ from collections.abc import Mapping
 from rest_framework import serializers
 
 from spots.models import StudySpot
+from studyspot.text import has_visible_text
 
 from .identity import owns
 from .models import Comment, Post, PostKind, Tag, TagKind
 
 TAG_LIMITS = {TagKind.SUBJECT: 80, TagKind.UNIVERSITY: 120, TagKind.SPOT: 255}
 MAX_ID = 2**63 - 1
-FILLER_AND_BLANK_CHARACTERS = frozenset("\u115f\u1160\u2800\u3164\uffa0")
 
 
 def normalize_text(value: str) -> tuple[str, str]:
@@ -34,11 +34,7 @@ class TextField(serializers.CharField):
         if not isinstance(data, str):
             self.fail("invalid")
         value = super().to_internal_value(data)
-        # Marks and format controls need a visible base; Unicode fillers are blank letters.
-        if not any(
-            unicodedata.category(char)[0] in "LNPS" and char not in FILLER_AND_BLANK_CHARACTERS
-            for char in value
-        ):
+        if not has_visible_text(value):
             self.fail("blank")
         return value
 

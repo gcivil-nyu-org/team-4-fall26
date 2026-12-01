@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasVisibleText } from '$lib/visible-text';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { onMount } from 'svelte';
@@ -53,7 +54,7 @@
 		}
 	}
 	async function send() {
-		if (busy || !content.trim()) return;
+		if (busy || !hasVisibleText(content)) return;
 		busy = true;
 		try {
 			await communityRequest(url, 'POST', { content, thread: root.id });
@@ -94,7 +95,7 @@
 					variant="ghost"
 					size="sm"
 					type="submit"
-					disabled={!draft.trim()}>Save</Button
+					disabled={!hasVisibleText(draft)}>Save</Button
 				><Button variant="ghost" size="sm" type="button" onclick={() => (editing = null)}
 					>Cancel</Button
 				>
@@ -125,7 +126,7 @@
 			variant="ghost"
 			size="sm"
 			type="submit"
-			disabled={busy || !content.trim()}>Reply in thread</Button
+			disabled={busy || !hasVisibleText(content)}>Reply in thread</Button
 		>
 	</form>
 	{#if error}<p role="alert">{error}</p>{/if}

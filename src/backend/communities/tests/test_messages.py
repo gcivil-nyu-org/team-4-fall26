@@ -184,3 +184,15 @@ def test_owner_cannot_delete_the_only_channel(existing_guest_community):
 
     other_id = owner.post(channels, {"name": "discussion"}).data["id"]
     assert owner.delete(f"{channels}/{other_id}").status_code == 204
+
+
+@pytest.mark.parametrize("message", ["   ", "\u200b", "\u115f", "\u2800"])
+def test_chat_rejects_invisible_text(existing_guest_community, message):
+    owner, community_id = existing_guest_community
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+
+    assert owner.post(messages, {"content": message}).status_code == 422
+    sent = owner.post(messages, {"content": "👨‍👩‍👧"})
+    assert sent.status_code == 201
+    assert owner.patch(f"{messages}/{sent.data['id']}", {"content": message}).status_code == 422

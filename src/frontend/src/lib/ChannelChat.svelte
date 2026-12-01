@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasVisibleText } from '$lib/visible-text';
 	import { chatControls } from '$lib/chatControls';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import SearchMessages from './SearchMessages.svelte';
@@ -235,9 +236,12 @@
 	}
 
 	async function send() {
-		if ((!content.trim() && !files?.length) || sending) return;
+		if ((!hasVisibleText(content) && !files?.length) || sending) return;
 		sending = true;
-		const body = { content: content.trim(), ...(replyTo ? { reply_to: replyTo.id } : {}) };
+		const body = {
+			content: hasVisibleText(content) ? content.trim() : '',
+			...(replyTo ? { reply_to: replyTo.id } : {})
+		};
 		try {
 			const message = await communityRequest<Message>(
 				`${base()}/messages`,
@@ -570,7 +574,7 @@
 								></Textarea>
 								<div class="edit-actions">
 									<span class="hint">Enter to save · Escape to cancel</span>
-									<button class={chatControls.ghost} disabled={!draft.trim()}>Save</button>
+									<button class={chatControls.ghost} disabled={!hasVisibleText(draft)}>Save</button>
 									<button
 										class={chatControls.ghost}
 										type="button"
@@ -732,7 +736,7 @@
 				disabled={channel.archived ||
 					(channel.read_only && role === 'member') ||
 					sending ||
-					(!content.trim() && !files?.length)}
+					(!hasVisibleText(content) && !files?.length)}
 				onclick={() => void send()}
 				aria-label="Send message"
 			>

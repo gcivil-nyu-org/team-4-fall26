@@ -16,6 +16,7 @@
 	let {
 		postId,
 		access,
+		draft = $bindable(''),
 		onchange
 	}: { postId: number; access: BoardAccess | null; onchange: () => void } = $props();
 	const id = $props.id();
@@ -24,7 +25,6 @@
 	let loading = $state(true);
 	let loadError = $state('');
 	let mutationError = $state('');
-	let draft = $state('');
 	let sending = $state(false);
 	let editing = $state<number | null>(null);
 	let editBody = $state('');

@@ -34,6 +34,7 @@
 	let loading = $state(true);
 	let error = $state('');
 	let editing = $state(false);
+	let commentDraft = $state('');
 	let deleting = $state(false);
 	let notice = $state('');
 	let alive = true;
@@ -124,6 +125,6 @@
 				/>
 			{/if}
 		</article>
-		<BoardComments {postId} {access} onchange={() => void load(true)} />
+		<BoardComments {postId} {access} bind:draft={commentDraft} onchange={() => void load(true)} />
 	{/if}
 {/if}

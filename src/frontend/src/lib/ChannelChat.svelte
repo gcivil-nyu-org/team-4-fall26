@@ -1175,7 +1175,10 @@
 			grid-column: 2/-1;
 			opacity: 1;
 			pointer-events: auto;
-			flex-wrap: wrap;
+			justify-self: end;
+		}
+		.message .msg-actions > :global(:not(.action-trigger, [popover])) {
+			display: none;
 		}
 	}
 	/* Floating action toolbar */

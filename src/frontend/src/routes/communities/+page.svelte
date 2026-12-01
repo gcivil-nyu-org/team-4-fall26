@@ -1269,8 +1269,11 @@
 				class:workspace-mode={!!selected}
 			>
 				<header class="room-bar">
-					<button class={chatControls.ghost} onclick={() => goHome()}
-						><ArrowLeft size={17} /> Back to communities</button
+					<button
+						class={chatControls.ghost}
+						aria-label="Back to communities"
+						onclick={() => goHome()}
+						><ArrowLeft size={17} /> <span class="room-label">Back to communities</span></button
 					>
 					{#if selected}<button
 							class="chat-icon mobile-nav {chatControls.icon}"
@@ -1286,8 +1289,8 @@
 									document.querySelector<HTMLElement>('#channel-navigation button')?.focus();
 							}}><Hash size={18} /></button
 						>{/if}
-					<button class={chatControls.ghost} onclick={openInbox}
-						><MessagesSquare size={17} /> Direct messages</button
+					<button class={chatControls.ghost} aria-label="Direct messages" onclick={openInbox}
+						><MessagesSquare size={17} /> <span class="room-label">Direct messages</span></button
 					>
 					<div class="app-controls">
 						{#if selected}<button
@@ -3599,6 +3602,19 @@
 		padding: 0 1rem;
 		border-bottom: 1px solid var(--sb-border);
 		font-size: 0.85rem;
+	}
+	@media (max-width: 640px) {
+		.room-bar {
+			flex-wrap: wrap;
+			gap: 0.25rem;
+			padding-inline: 0.5rem;
+		}
+		.room-bar .app-controls {
+			margin-inline-start: auto;
+		}
+		.room-label {
+			display: none;
+		}
 	}
 	.room-bar :global(details[open]) {
 		background: var(--panel);

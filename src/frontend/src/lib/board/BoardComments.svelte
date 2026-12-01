@@ -18,7 +18,12 @@
 		access,
 		draft = $bindable(''),
 		onchange
-	}: { postId: number; access: BoardAccess | null; onchange: () => void } = $props();
+	}: {
+		postId: number;
+		access: BoardAccess | null;
+		draft?: string;
+		onchange: () => void;
+	} = $props();
 	const id = $props.id();
 	let comments = $state<BoardComment[]>([]);
 	let hasMore = $state(false);

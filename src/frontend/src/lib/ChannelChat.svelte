@@ -272,7 +272,7 @@
 		}
 	}
 
-	async function change(message: Message, method: string, suffix = '', body?: object) {
+	async function change(message: Pick<Message, 'id'>, method: string, suffix = '', body?: object) {
 		try {
 			const changed = await communityRequest<Message>(
 				`${base()}/messages/${message.id}${suffix}`,

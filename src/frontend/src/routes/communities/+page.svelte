@@ -289,9 +289,10 @@
 			guestCount = 0;
 			invites = [];
 			tab = 'main';
-			const target = `?id=${id}${activeChannelId ? `&channel=${activeChannelId}` : ''}${hash}`;
-			if (addHistory) pushState(target, {});
-			else replaceState(target, {});
+			const target =
+				`/communities?id=${id}${activeChannelId ? `&channel=${activeChannelId}` : ''}${hash}` as const;
+			if (addHistory) pushState(resolve(target), {});
+			else replaceState(resolve(target), {});
 			void loadMembers();
 		} catch (cause) {
 			error = message(cause);
@@ -382,7 +383,7 @@
 		editingChannelId = null;
 		shareLink = '';
 		copyStatus = '';
-		if (selected) replaceState(`?id=${selected.id}&channel=${channelId}`, {});
+		if (selected) replaceState(resolve(`/communities?id=${selected.id}&channel=${channelId}`), {});
 	}
 
 	async function createChannel() {

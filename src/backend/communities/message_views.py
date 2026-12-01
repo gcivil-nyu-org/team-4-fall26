@@ -95,15 +95,12 @@ def poll_data(message, key):
     return {"options": message.poll.options, "counts": counts, "mine": mine}
 
 
-def edit_message_content(message: Message | DirectMessage, content: str) -> None:
-    """Change a locked message after checking for votes under the same lock."""
+def check_poll_edit(message: Message | DirectMessage, content: str) -> None:
+    """Validate a question change while the caller holds the message lock."""
     if message.poll_id and content != message.content and message.poll.votes.exists():
         raise serializers.ValidationError(
             "The poll question cannot be changed after voting starts."
         )
-    message.content = content
-    message.edited_at = timezone.now()
-    message.save(update_fields=["content", "edited_at"])
 
 
 def download(message):
@@ -313,7 +310,10 @@ class MessageDetail(CommunityView):
             raise PermissionDenied("Only the author can edit this message.")
         parsed = MessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
-        edit_message_content(message, parsed.validated_data["content"])
+        check_poll_edit(message, parsed.validated_data["content"])
+        message.content = parsed.validated_data["content"]
+        message.edited_at = timezone.now()
+        message.save(update_fields=["content", "edited_at"])
         return Response(message_data(request, message, role))
 
     def delete(

@@ -24,8 +24,8 @@ from .message_views import (
     authenticated,
     author_name,
     channel_for,
+    check_poll_edit,
     download,
-    edit_message_content,
     member_role,
     poll_data,
     poll_fields,
@@ -482,7 +482,10 @@ class DirectMessageDetail(CommunityView):
             raise PermissionDenied("Only the author can edit this message.")
         parsed = MessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
-        edit_message_content(message, parsed.validated_data["content"])
+        check_poll_edit(message, parsed.validated_data["content"])
+        message.content = parsed.validated_data["content"]
+        message.edited_at = timezone.now()
+        message.save(update_fields=["content", "edited_at"])
         return Response(direct_message_data(message, key))
 
     def delete(self, request: Request, conversation_id: int, message_id: int) -> Response:

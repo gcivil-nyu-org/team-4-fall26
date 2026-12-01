@@ -1,5 +1,8 @@
 """HTTP input and public output for communities."""
 
+from typing import cast
+
+from django.contrib.auth.base_user import AbstractBaseUser
 from rest_framework import serializers
 
 from .models import Channel, Community, Membership
@@ -76,7 +79,7 @@ class MemberSerializer(serializers.ModelSerializer):
     is_me = serializers.SerializerMethodField()
 
     def get_display_name(self, member: Membership) -> str:
-        return public_account_name(member.user)
+        return public_account_name(cast(AbstractBaseUser, member.user))
 
     def get_is_me(self, member: Membership) -> bool:
         request = self.context["request"]

@@ -925,7 +925,7 @@
 		async function enter() {
 			const access = await communityRequest<{ guest_preview: boolean }>('/communities/access');
 			guestPreview = access.guest_preview;
-			if (!guestPreview) await session.start();
+			await session.start();
 			if (!guestPreview && session.status === 'signed-out') {
 				session.logIn(location.pathname + location.search + location.hash);
 				return;

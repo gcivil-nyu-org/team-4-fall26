@@ -297,7 +297,7 @@ class MessageDetail(CommunityView):
         channel = channel_for(community_id, channel_id)
         role = member_role(request, channel)
         message = get_object_or_404(
-            Message.objects.select_for_update(),
+            Message.objects.select_for_update(of=("self",)),
             pk=message_id,
             channel=channel,
             deleted_at__isnull=True,

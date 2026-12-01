@@ -470,7 +470,7 @@ class DirectMessageDetail(CommunityView):
     def patch(self, request: Request, conversation_id: int, message_id: int) -> Response:
         conversation, key = conversation_for(request, conversation_id)
         try:
-            message = DirectMessage.objects.select_for_update().get(
+            message = DirectMessage.objects.select_for_update(of=("self",)).get(
                 pk=message_id, conversation=conversation, deleted_at__isnull=True
             )
         except DirectMessage.DoesNotExist as exc:

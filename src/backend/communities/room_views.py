@@ -31,7 +31,7 @@ class PollVote(CommunityView):
     def put(self, request, message_id, **room):
         messages, key = room_messages(request, **room)
         message = get_object_or_404(
-            messages.select_for_update(), pk=message_id, deleted_at__isnull=True
+            messages.select_for_update(of=("self",)), pk=message_id, deleted_at__isnull=True
         )
         if not message.poll_id:
             raise NotFound("Poll unavailable.")

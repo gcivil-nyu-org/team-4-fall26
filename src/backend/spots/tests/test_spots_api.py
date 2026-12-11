@@ -782,7 +782,13 @@ class TestNearNeighborhood:
             "/spots/search", {"q": "library", "near_neighborhood": "Greenwich Village"}
         ).json()
 
-        assert [item["id"] for item in body["items"]] == ["facdb:bobst", "facdb:butler"]
+        # Distance ordering keeps every text match; it is not a neighborhood
+        # filter. Allerton therefore follows the two nearer library matches.
+        assert [item["id"] for item in body["items"]] == [
+            "facdb:bobst",
+            "facdb:butler",
+            "facdb:allerton",
+        ]
         assert all(set(item) == CONTRACT_FIELDS | {"distance_metres"} for item in body["items"])
         assert body["items"][0]["distance_metres"] == 0
 

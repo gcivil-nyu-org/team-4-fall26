@@ -129,7 +129,8 @@ export async function communityRequest<T>(path: string, method = 'GET', body?: o
 		throw new ApiError(
 			result?.error?.code ?? 'error',
 			result?.error?.message ?? `Request failed (${response.status}).`,
-			response.status
+			response.status,
+			result?.error?.details ?? []
 		);
 	}
 	return response.status === 204 ? (undefined as T) : await response.json();

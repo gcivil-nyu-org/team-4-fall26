@@ -775,6 +775,17 @@ class TestNearNeighborhood:
         assert set(item) == CONTRACT_FIELDS | {"distance_metres"}
         assert item["distance_metres"] == 0
 
+    def test_search_keeps_matching_spots_and_orders_them_by_distance(
+        self, client: Any, spots: list[StudySpot]
+    ) -> None:
+        body = client.get(
+            "/spots/search", {"q": "library", "near_neighborhood": "Greenwich Village"}
+        ).json()
+
+        assert [item["id"] for item in body["items"]] == ["facdb:bobst", "facdb:butler"]
+        assert all(set(item) == CONTRACT_FIELDS | {"distance_metres"} for item in body["items"])
+        assert body["items"][0]["distance_metres"] == 0
+
     @pytest.mark.parametrize(
         "name", ["greenwich village", "GREENWICH VILLAGE", "  Greenwich Village  "]
     )

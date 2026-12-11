@@ -204,6 +204,17 @@ describe('listSpots', () => {
 });
 
 describe('filters', () => {
+	it('sends distance ordering with a search', async () => {
+		const { urls, fetcher } = recorder(() => json(page(2)));
+
+		await searchSpots('library', {
+			near: { kind: 'neighborhood', name: 'Greenwich Village' },
+			fetcher
+		});
+
+		expect(urls[0]).toContain('near_neighborhood=Greenwich+Village');
+	});
+
 	it('sends the filters it is given', async () => {
 		const { urls, fetcher } = recorder(() => json(page(2)));
 

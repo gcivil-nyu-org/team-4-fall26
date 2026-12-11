@@ -217,9 +217,11 @@ class SpotSearchView(APIView):
     """``GET /spots/search`` -- study spots ranked by how well they match ``q``.
 
     The envelope is the one ``GET /spots`` uses, so a caller can swap between
-    filtering and searching without handling two response shapes. The relevance
-    score is not part of it: it exists to order the results and would be a
-    number the contract has to keep stable for no one's benefit.
+    filtering and searching without handling two response shapes. With a
+    distance point, matching spots are instead ordered nearest first and carry
+    ``distance_metres``. The relevance score is not part of either response:
+    it exists to order the results and would be a number the contract has to
+    keep stable for no one's benefit.
     """
 
     def get(self, request: Request) -> Response:
@@ -229,13 +231,23 @@ class SpotSearchView(APIView):
 
         limit: int = parameters["limit"]
         offset: int = parameters["offset"]
+        near: Coordinates | None = parameters["near"]
 
-        # Filter first, then rank. The other order would drop the best
-        # matches out of a page rather than out of the result set.
+        # Filter and search before the final relevance or distance ordering.
+        # The other order would drop the best matches out of a page rather than
+        # out of the result set.
         matching = search(parameters["q"], apply_filters(StudySpot.objects.public(), parameters))
 
         total = matching.count()
-        items = StudySpotSerializer(matching[offset : offset + limit], many=True).data
+        if near is None:
+            items = StudySpotSerializer(matching[offset : offset + limit], many=True).data
+        else:
+            nearest = (
+                matching.alias(distance=distance_from(near))
+                .annotate(distance_metres=Cast(Round(F("distance")), IntegerField()))
+                .order_by("distance", "id")
+            )
+            items = NearbySpotSerializer(nearest[offset : offset + limit], many=True).data
 
         return Response(
             {

@@ -103,6 +103,8 @@ export type SearchOptions = {
 	limit?: number;
 	offset?: number;
 	filters?: SpotFilters;
+	/** Order matching results nearest first from this point. */
+	near?: Near;
 	fetcher?: Fetcher;
 };
 
@@ -134,17 +136,23 @@ function withFilters(parameters: URLSearchParams, filters: SpotFilters = {}): UR
  * nothing -- because no single filter could serve one box. The endpoint
  * replaces both.
  */
-export function searchSpots(query: string, options: SearchOptions = {}): Promise<SpotPage> {
+export function searchSpots(
+	query: string,
+	options: SearchOptions = {}
+): Promise<SpotPage | NearbySpotPage> {
 	const { limit = DEFAULT_LIMIT, offset = 0, fetcher = globalThis.fetch } = options;
-
-	return get<SpotPage>(
-		'/api/spots/search',
-		withFilters(
-			new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) }),
-			options.filters
-		),
-		fetcher
+	const parameters = withFilters(
+		new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) }),
+		options.filters
 	);
+	if (options.near?.kind === 'point') {
+		parameters.set('near_lat', String(options.near.latitude));
+		parameters.set('near_lng', String(options.near.longitude));
+	} else if (options.near?.kind === 'neighborhood') {
+		parameters.set('near_neighborhood', options.near.name);
+	}
+
+	return get<SpotPage | NearbySpotPage>('/api/spots/search', parameters, fetcher);
 }
 
 /** Fetch one page without a filter, for a default listing. */
@@ -165,8 +173,7 @@ export function listSpots(options: SearchOptions = {}): Promise<SpotPage> {
  * Fetch one page ordered nearest first from `near`, each spot with its distance.
  *
  * The same endpoint and filters as `listSpots`; only the order and the extra
- * `distance_metres` differ. There is no ranked-search counterpart, because
- * `GET /spots/search` orders by relevance and takes no point.
+ * `distance_metres` differ.
  */
 export function listSpotsNear(near: Near, options: SearchOptions = {}): Promise<NearbySpotPage> {
 	const { limit = DEFAULT_LIMIT, offset = 0, fetcher = globalThis.fetch } = options;

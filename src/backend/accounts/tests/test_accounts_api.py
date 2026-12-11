@@ -545,6 +545,40 @@ class TestEmailFromIdToken:
 
 
 @pytest.mark.django_db
+class TestStudentProfile:
+    def test_names_the_courses_limit_in_the_validation_detail(
+        self, client: Any, token: Token
+    ) -> None:
+        access = token()
+        client.post(
+            "/account",
+            {"account_type": "student"},
+            content_type="application/json",
+            **bearer(access),
+        )
+
+        response = client.put(
+            "/people/me",
+            data=json.dumps({"courses": [f"Course {index}" for index in range(31)]}),
+            content_type="application/json",
+            **bearer(access),
+        )
+
+        assert response.status_code == 422
+        assert response.json()["error"] == {
+            "code": "validation_error",
+            "message": "The request could not be validated.",
+            "details": [
+                {
+                    "field": "body.courses",
+                    "message": "Provide up to 30 values.",
+                    "type": "invalid",
+                }
+            ],
+        }
+
+
+@pytest.mark.django_db
 class TestStudentDirectory:
     @pytest.mark.parametrize(
         "query",

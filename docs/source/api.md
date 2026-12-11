@@ -204,7 +204,7 @@ The items are shortened here; each carries every summary field as well.
 curl --fail 'http://localhost:7501/spots?near_neighborhood=greenwich%20village&no_purchase_needed=true'
 ```
 
-Only `GET /spots` takes these parameters. `GET /spots/search` orders by relevance and takes no point, so it rejects them as unknown parameters.
+Both `GET /spots` and `GET /spots/search` take these parameters. A search without a point orders by relevance; a search with one keeps the matching set but orders it nearest first.
 
 Every unusable combination is a `422` rather than being ignored, for the same reason an unknown parameter is: a request that quietly fell back to alphabetical order would look as though it had worked.
 
@@ -387,7 +387,7 @@ Both `GET /spots` and `GET /spots/search` take the same filters: `neighborhood`,
 `borough`, `category`, `university`, `free_public_wifi`, `no_purchase_needed`, and
 `indoor_seating`. They combine with
 AND, so supplying two narrows rather than widens, and on the search endpoint
-they narrow the candidates *before* ranking. Filtering after ranking would drop
+they narrow the candidates before ordering. Filtering after ordering would drop
 the best matches out of a page rather than out of the result set, and the
 reported total would describe something the caller never sees.
 
@@ -464,9 +464,10 @@ counting in Postgres.
 ## Searching
 
 `GET /spots/search?q=` ranks spots instead of filtering them, in the same
-envelope `GET /spots` returns. It takes `q`, the filters above, `limit` and
-`offset`, rejects any other parameter, and orders results by relevance rather
-than by name.
+envelope `GET /spots` returns. It takes `q`, the filters above, the
+[distance-ordering parameters](#ordering-by-distance), `limit`, and `offset`,
+and rejects any other parameter. Without a distance point it orders results by
+relevance; with one it orders the matching results by distance.
 
 The difference matters at the search box. `GET /spots` answers "does this
 match": `?name=libary` returns nothing, and so does `?name=NYPL`. `search`

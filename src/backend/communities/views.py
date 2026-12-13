@@ -109,10 +109,21 @@ def counted_communities():
     )
 
 
+def is_guest_owner(request: Request, community: Community) -> bool:
+    """Whether this session's guest created ``community`` and still owns it.
+
+    Read from ``Community.guest_owner_id``, the same column the member roster
+    labels the owner from, so the two cannot disagree. The session's
+    ``guest_communities`` list is only the guest's "my communities" shortcut.
+    """
+    identity = guest_id(request)
+    return community.owner_id is None and bool(identity) and community.guest_owner_id == identity
+
+
 def viewer(request: Request, community: Community):
     if not settings.CHAT_GUEST_ACCESS or getattr(request.user, "is_authenticated", False):
         return request.user
-    if community.owner_id is None and community.pk in request.session.get("guest_communities", []):
+    if is_guest_owner(request, community):
         return GuestOwner(community.pk)
     if not getattr(request.user, "is_authenticated", False):
         identity = guest_id(request)
@@ -328,9 +339,7 @@ class Leave(CommunityView):
         if getattr(request.user, "is_authenticated", False):
             services.leave(community, actor(request))
         else:
-            if community.owner_id is None and community.pk in request.session.get(
-                "guest_communities", []
-            ):
+            if is_guest_owner(request, community):
                 raise PermissionDenied("Transfer ownership or delete the community before leaving.")
             identity = guest_id(request)
             if identity:

@@ -322,6 +322,26 @@ def test_guest_owner_role_is_visible_to_other_members(existing_guest_community):
     assert other_view["role"] == owner_row["role"] == "owner"
 
 
+def test_guest_owner_powers_come_from_the_recorded_owner_not_the_session_list(
+    existing_guest_community,
+):
+    owner, community_id = existing_guest_community
+    # A session that lists the community but belongs to a different guest: what
+    # an unrecovered backfill or a copied cookie value would look like.
+    impostor = APIClient()
+    session = impostor.session
+    session["community_guest_id"] = "someone-else"
+    session["guest_communities"] = [community_id]
+    session.save()
+    assert impostor.post(f"/communities/{community_id}/join").status_code == 200
+
+    assert impostor.get(f"/communities/{community_id}").data["role"] == "member"
+    rename = impostor.patch(f"/communities/{community_id}", {"name": "Taken"})
+    assert rename.status_code == 401
+    assert impostor.post(f"/communities/{community_id}/leave").status_code == 200
+    assert owner.get(f"/communities/{community_id}").data["role"] == "owner"
+
+
 def test_member_roster_requires_membership_and_uses_public_names(existing_guest_community):
     owner, community_id = existing_guest_community
     roster = f"/communities/{community_id}/members"

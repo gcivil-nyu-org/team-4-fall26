@@ -5,13 +5,22 @@ import secrets
 from datetime import datetime, timedelta
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.hashers import make_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.db import models, transaction
 from django.db.models import F
 from django.utils import timezone
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
 
-from .models import Ban, Channel, Community, GuestMembership, Invite, Membership, ModerationEvent
+from .models import (
+    UNLOCK_ATTEMPT_LIMIT,
+    Ban,
+    Channel,
+    Community,
+    GuestMembership,
+    Invite,
+    Membership,
+    ModerationEvent,
+)
 from .permissions import Action, GuestOwner, require, role_for
 
 MAX_OWNED = 5
@@ -19,6 +28,7 @@ MAX_JOINED = 100
 MAX_MEMBERS = 1000
 MAX_CHANNELS = 20
 MAX_INVITES = 10
+UNLOCK_WINDOW = timedelta(minutes=1)
 
 
 def member_count(community: Community) -> int:
@@ -60,7 +70,7 @@ def create_community(user: object, data: dict) -> Community:
 
 @transaction.atomic
 def create_guest_community(data: dict, guest_id: str, expires_at: datetime) -> Community:
-    community = Community.objects.create(**data)
+    community = Community.objects.create(guest_owner_id=guest_id, **data)
     GuestMembership.objects.create(community=community, guest_id=guest_id, expires_at=expires_at)
     Channel.objects.create(community=community, name="general")
     return community
@@ -124,6 +134,41 @@ def create_channel(community: Community, user: object, name: str, password: str 
         position=community.channels.count(),
         password_hash=make_password(password) if password else "",
     )
+
+
+def check_channel_passphrase(channel: Channel, password: str) -> None:
+    """Raise unless ``password`` unlocks ``channel``, within its shared budget.
+
+    The budget lives on the channel row, so it holds across sessions, API
+    processes and source addresses. Only wrong passphrases spend it: a slot is
+    reserved before hashing, so concurrent guesses cannot overshoot the limit,
+    and handed back when the passphrase is right, so a room full of members
+    entering it at once is never throttled.
+    """
+    reserved = _reserve_unlock_attempt(channel.pk)
+    if not check_password(password, channel.password_hash):
+        raise PermissionDenied("That passphrase didn’t unlock this channel.")
+    _release_unlock_attempt(channel.pk, reserved)
+
+
+@transaction.atomic
+def _reserve_unlock_attempt(channel_id: int) -> datetime:
+    channel = Channel.objects.select_for_update().get(pk=channel_id)
+    now = timezone.now()
+    recent = [attempt for attempt in channel.unlock_attempts if attempt > now - UNLOCK_WINDOW]
+    if len(recent) >= UNLOCK_ATTEMPT_LIMIT:
+        raise Throttled(wait=(min(recent) + UNLOCK_WINDOW - now).total_seconds())
+    channel.unlock_attempts = [*recent, now]
+    channel.save(update_fields=["unlock_attempts"])
+    return now
+
+
+@transaction.atomic
+def _release_unlock_attempt(channel_id: int, reserved: datetime) -> None:
+    channel = Channel.objects.select_for_update().get(pk=channel_id)
+    if reserved in channel.unlock_attempts:
+        channel.unlock_attempts.remove(reserved)
+        channel.save(update_fields=["unlock_attempts"])
 
 
 @transaction.atomic
@@ -263,7 +308,8 @@ def transfer(community: Community, actor: object, target_id: object) -> None:
     if Community.objects.filter(owner_id=target_id).count() >= MAX_OWNED:
         raise ValidationError("This member already owns the maximum number of communities.")
     community.owner_id = target_id
-    community.save(update_fields=["owner"])
+    community.guest_owner_id = ""
+    community.save(update_fields=["owner", "guest_owner_id"])
     member.role = Membership.Role.MEMBER
     member.save(update_fields=["role"])
     ModerationEvent.objects.create(

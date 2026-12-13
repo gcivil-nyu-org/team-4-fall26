@@ -73,7 +73,8 @@ function showPost(viewer: BoardAccess | null = null) {
 		postId: post.id,
 		access: viewer,
 		filters,
-		ondeleted: async () => {}
+		ondeleted: async () => {},
+		onedit: () => {}
 	});
 }
 

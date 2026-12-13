@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasVisibleText } from '$lib/visible-text';
 	import { chatControls } from '$lib/chatControls';
 	import { Input } from '$lib/components/ui/input';
 	import Settings from '@lucide/svelte/icons/settings';
@@ -13,7 +14,7 @@
 	import Ballot from './Ballot.svelte';
 	import ComposerTools from './ComposerTools.svelte';
 	import Send from '@lucide/svelte/icons/send';
-	import { pollMessages, mergeMessages } from './history';
+	import { pollMessages, mergeMessages, snapshotIds } from './history';
 	import EmojiPicker from './EmojiPicker.svelte';
 	import ChatThread from './ChatThread.svelte';
 	import Attachment from './Attachment.svelte';
@@ -141,6 +142,8 @@
 			Partial<Pick<DirectMessage, 'deleted_at' | 'hidden_at'>>)[]
 	>([]);
 	let hasOlder = $state(false);
+	let loadingOlder = $state(false);
+	let preserveHistory = false;
 	let content = $state('');
 	let replyTo = $state<DirectMessage | null>(null);
 	let editingId = $state<number | null>(null);
@@ -238,7 +241,7 @@
 		const current = generation;
 		try {
 			const refreshPanels = ++refreshCount % 3 === 0;
-			const visible = refreshPanels ? messages.slice(-250).map((m) => m.id) : [];
+			const visible = refreshPanels ? snapshotIds(messages, refreshCount / 3) : [];
 			const page = await pollMessages<DirectMessage>(base(), cursor, visible);
 			if (current !== generation) return;
 
@@ -249,8 +252,8 @@
 			);
 			const shouldFollow = following;
 			const merged = mergeMessages(messages, page.updates);
-			hasOlder ||= merged.length > 250;
-			messages = merged.slice(-250);
+			if (!preserveHistory) hasOlder ||= merged.length > 250;
+			messages = preserveHistory ? merged : merged.slice(-250);
 			reconcileSelections(page.updates);
 			if (refreshPanels && panel === 'pins') void showPins(true);
 			await tick();
@@ -271,24 +274,30 @@
 	}
 
 	async function older() {
-		if (!messages.length) return;
+		if (loadingOlder || !hasOlder || !messages.length) return;
+		loadingOlder = true;
+		preserveHistory = true;
+		const current = generation;
 		try {
 			const oldHeight = scroller.scrollHeight;
 			const page = await communityRequest<{ items: DirectMessage[]; has_more: boolean }>(
 				`${base()}?before=${messages[0].id}`
 			);
-			messages = [...page.items, ...messages];
+			if (current !== generation) return;
+			messages = mergeMessages(page.items, messages);
 			reconcileSelections(page.items);
 			hasOlder = page.has_more;
 			await tick();
 			scroller.scrollTop += scroller.scrollHeight - oldHeight;
 		} catch (cause) {
-			error = problem(cause);
+			if (current === generation) error = problem(cause);
+		} finally {
+			if (current === generation) loadingOlder = false;
 		}
 	}
 
 	async function send() {
-		if ((!content.trim() && !files?.length) || sending) return;
+		if ((!hasVisibleText(content) && !files?.length) || sending) return;
 		sending = true;
 		const animate = pointerSend;
 		pointerSend = false;
@@ -345,6 +354,9 @@
 		void conversation.id;
 		messages = [];
 		hasOlder = false;
+		loadingOlder = false;
+		preserveHistory = false;
+		cursor = null;
 		void load();
 		const timer = window.setInterval(() => void refresh(), 3000);
 		return () => {
@@ -420,6 +432,7 @@
 							? 'Message hidden by staff'
 							: 'Message deleted'
 						: item.content}
+					<button class={chatControls.ghost} onclick={() => void pin(item)}>Unpin message</button>
 				</p>{:else}<p>No pinned messages yet.</p>{/each}
 		</section>
 	{:else if panel === 'search'}<section class="dm-panel">
@@ -459,8 +472,10 @@
 			if (following) void readVisible();
 		}}
 	>
-		{#if hasOlder}<button class="older {chatControls.ghost}" onclick={() => void older()}
-				>Load older messages</button
+		{#if hasOlder}<button
+				class="older {chatControls.ghost}"
+				onclick={() => void older()}
+				disabled={loadingOlder}>Load older messages</button
 			>{/if}
 		{#each messages as message, index (message.id)}
 			{#if index === 0 || dateLabel(messages[index - 1].created_at) !== dateLabel(message.created_at)}<div
@@ -521,7 +536,8 @@
 							>
 								<Input aria-label="Edit direct message" maxlength={2000} bind:value={draft} />
 								<div>
-									<button class={chatControls.ghost} disabled={!draft.trim()}>Save</button><button
+									<button class={chatControls.ghost} disabled={!hasVisibleText(draft)}>Save</button
+									><button
 										class={chatControls.ghost}
 										type="button"
 										onclick={() => (editingId = null)}>Cancel</button
@@ -643,7 +659,7 @@
 		/>
 		<EmojiPicker onpick={(v) => (content += v)} /><button
 			class={chatControls.icon}
-			disabled={(!content.trim() && !files?.length) || sending}
+			disabled={(!hasVisibleText(content) && !files?.length) || sending}
 			onpointerdown={() => (pointerSend = true)}
 			onpointercancel={() => (pointerSend = false)}
 			aria-label="Send message"><Send size={18} /></button

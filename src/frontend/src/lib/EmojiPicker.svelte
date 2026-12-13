@@ -35,13 +35,13 @@
 			Math.max(8, Math.min(rect.top > 360 ? rect.top - 352 : rect.bottom + 6, innerHeight - 352)) +
 			'px';
 		panel.showPopover();
-		input?.focus();
+		input?.focus({ preventScroll: true });
 		catalog = (await import('./emoji/catalog.json')).default;
 	}
 	function select(glyph: string) {
 		onpick(glyph);
 		panel.hidePopover();
-		trigger.focus();
+		trigger.focus({ preventScroll: true });
 	}
 	async function changeGroup(value: string) {
 		group = value;
@@ -137,6 +137,7 @@
 		padding: 12px;
 	}
 	.emoji-panel:popover-open {
+		pointer-events: auto;
 		display: flex;
 		flex-direction: column;
 		gap: 8px;

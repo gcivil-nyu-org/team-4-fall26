@@ -59,6 +59,14 @@ class Borough(models.TextChoices):
 #: Longest description a business owner may give a listing, in characters.
 MAX_LISTING_DESCRIPTION = 2000
 
+#: Longest name, address and opening hours a business owner may give a listing,
+#: in characters. Unlike the description, these columns also hold imported city
+#: data, so the limits bound owner input in ListingSerializer and are not
+#: declared on the model, where they would apply to the importer too.
+MAX_LISTING_NAME = 120
+MAX_LISTING_ADDRESS = 200
+MAX_LISTING_OPENING_HOURS = 300
+
 #: The bounds of a listing's stay limit, in minutes: at least one minute and at
 #: most a whole day.
 MIN_TIME_LIMIT_MINUTES = 1

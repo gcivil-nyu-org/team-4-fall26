@@ -29,14 +29,19 @@
 	let tags = $state<TagView[]>(untrack(() => initial?.tags.map((tag) => ({ ...tag })) ?? []));
 	let saving = $state(false);
 	let error = $state('');
+	let showMissingFields = $state(false);
+	const missingFields = $derived(!title.trim() || !body.trim());
+	$effect(() => {
+		if (!missingFields) showMissingFields = false;
+	});
 	let alive = true;
 	onDestroy(() => (alive = false));
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (saving) return;
-		if (!title.trim() || !body.trim()) {
-			error = 'Enter a title and a message before posting.';
+		if (missingFields) {
+			showMissingFields = true;
 			return;
 		}
 		saving = true;
@@ -77,7 +82,9 @@
 		</div>
 		<BoardTagPicker bind:tags disabled={saving} />
 	</fieldset>
-	{#if error}<p class="board-error" role="alert">{error}</p>{/if}
+	{#if showMissingFields && missingFields}
+		<p class="board-error" role="alert">Enter a title and a message before posting.</p>
+	{:else if error}<p class="board-error" role="alert">{error}</p>{/if}
 	{#if saving}<p role="status">{initial ? 'Saving changes…' : 'Publishing post…'}</p>{/if}
 	<div class="board-actions">
 		<button class="board-primary" type="submit" disabled={saving}>

@@ -19,18 +19,25 @@ from rest_framework.response import Response
 
 from board.models import Report
 from board.reporting import file_report
+from studyspot.text import has_visible_text
 
 from .guest_names import guest_name
 from .mentions import targets
-from .models import VISIBLE_MESSAGES, Channel, Community, Message, Poll, Reaction
+from .models import VISIBLE_MESSAGES, Channel, Community, DirectMessage, Message, Poll, Reaction
 from .moderation import remove_message, snapshot_author_kind
 from .permissions import role_for
+from .public_names import public_account_name
 from .views import CommunityView, community_for, guest_id, viewer, visible_channels
 
 
 class MessageInput(serializers.Serializer):
     content = serializers.CharField(max_length=2000, trim_whitespace=True)
     reply_to = serializers.IntegerField(min_value=1, required=False)
+
+    def validate_content(self, value: str) -> str:
+        if value and not has_visible_text(value):
+            raise serializers.ValidationError("Enter a message with visible text.")
+        return value
 
 
 class ReactionInput(serializers.Serializer):
@@ -49,8 +56,9 @@ class NewMessageInput(MessageInput):
         upload = attrs.get("file")
         if upload and upload.size > 2 * 1024 * 1024:
             raise serializers.ValidationError("Attachments must be 2 MiB or smaller.")
-        if "options" in attrs and (
-            not attrs["content"] or len(set(attrs["options"])) != len(attrs["options"])
+        options = attrs.get("options")
+        if options is not None and (
+            not attrs["content"] or len({option.casefold() for option in options}) != len(options)
         ):
             raise serializers.ValidationError("Enter a poll question and distinct choices.")
         if not upload and not attrs["content"]:
@@ -88,6 +96,14 @@ def poll_data(message, key):
         if vote.actor == key:
             mine = vote.choice
     return {"options": message.poll.options, "counts": counts, "mine": mine}
+
+
+def check_poll_edit(message: Message | DirectMessage, content: str) -> None:
+    """Validate a question change while the caller holds the message lock."""
+    if message.poll_id and content != message.content and message.poll.votes.exists():
+        raise serializers.ValidationError(
+            "The poll question cannot be changed after voting starts."
+        )
 
 
 def download(message):
@@ -150,8 +166,7 @@ def authenticated(request: Request) -> bool:
 
 def author_name(request: Request) -> str:
     if authenticated(request):
-        account = getattr(request.user, "account", None)
-        return account.username if account and account.username else request.user.get_username()
+        return public_account_name(request.user)
     identity = guest_id(request)
     if identity is None:
         raise PermissionDenied("Join this community to send messages.")
@@ -310,6 +325,7 @@ class MessageDetail(CommunityView):
             raise PermissionDenied("Only the author can edit this message.")
         parsed = MessageInput(data=request.data)
         parsed.is_valid(raise_exception=True)
+        check_poll_edit(message, parsed.validated_data["content"])
         message.content = parsed.validated_data["content"]
         message.edited_at = timezone.now()
         message.save(update_fields=["content", "edited_at"])

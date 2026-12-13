@@ -87,6 +87,11 @@ class TestCreating:
             {"listing_status": "approved"},
             {"subway_station": "Bleecker St"},
             {"latitude": 91},
+            {"latitude": 51.5074, "longitude": -0.1278},
+            {"name": "x" * 121},
+            {"address": "x" * 201},
+            {"opening_hours": "x" * 301},
+            {"neighborhood": "Unknown place"},
             {"borough": "Hoboken"},
             {"category": "coffee shop"},
             {"category": "public_library"},
@@ -277,3 +282,22 @@ class TestDescriptionTimeLimitAndAvailability:
     def test_the_database_refuses_invalid_values(self, fields: dict) -> None:
         with pytest.raises(IntegrityError), transaction.atomic():
             imported_spot(**fields)
+
+
+def test_listing_does_not_move_neighborhood_centre(owner: Account) -> None:
+    location = {**LISTING, "neighborhood": "Greenwich Village"}
+    centre = imported_spot(neighborhood=location["neighborhood"])
+    client = client_for(owner)
+    listing = client.post("/listings", location, format="json")
+    assert listing.status_code == 201
+    url = f"/listings/{listing.data['id']}"
+    assert client.patch(url, {"latitude": 51.5074}, format="json").status_code == 422
+    # A coordinate-only change is checked against the city bounds, not the
+    # declared neighborhood: there is no neighborhood geometry to check it
+    # against, so a listing may move within the city while its label stays.
+    assert client.patch(url, {"latitude": 40.9}, format="json").status_code == 200
+
+    response = APIClient().get("/spots", {"near_neighborhood": "Greenwich Village"})
+    assert response.status_code == 200
+    assert response.data["items"][0]["id"] == centre.pk
+    assert response.data["items"][0]["distance_metres"] == 0

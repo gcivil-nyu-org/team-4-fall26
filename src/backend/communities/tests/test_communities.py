@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 
 from accounts.authentication import Identity
 from communities import services
-from communities.models import Ban, Channel, Community, Membership
+from communities.models import UNLOCK_ATTEMPT_LIMIT, Ban, Channel, Community, Membership
 
 pytestmark = pytest.mark.django_db
 
@@ -308,3 +308,103 @@ def test_preview_does_not_join_or_consume_invite_and_demo_can_be_disabled(
         assert session.get("/dms").status_code == 401
         assert session.post(f"/communities/{community}/join").status_code == 401
         assert session.post(path + "/redeem").status_code == 401
+
+
+def test_guest_owner_role_is_visible_to_other_members(existing_guest_community):
+    owner, community_id = existing_guest_community
+    second = APIClient()
+    assert second.post(f"/communities/{community_id}/join").status_code == 200
+
+    members = f"/communities/{community_id}/members"
+    [owner_row] = [row for row in owner.get(members).data["guest_items"] if row["is_me"]]
+    [other_view] = [row for row in second.get(members).data["guest_items"] if not row["is_me"]]
+    assert other_view["id"] == owner_row["id"]
+    assert other_view["role"] == owner_row["role"] == "owner"
+
+
+def test_guest_owner_powers_come_from_the_recorded_owner_not_the_session_list(
+    existing_guest_community,
+):
+    owner, community_id = existing_guest_community
+    # A session that lists the community but belongs to a different guest: what
+    # an unrecovered backfill or a copied cookie value would look like.
+    impostor = APIClient()
+    session = impostor.session
+    session["community_guest_id"] = "someone-else"
+    session["guest_communities"] = [community_id]
+    session.save()
+    assert impostor.post(f"/communities/{community_id}/join").status_code == 200
+
+    assert impostor.get(f"/communities/{community_id}").data["role"] == "member"
+    rename = impostor.patch(f"/communities/{community_id}", {"name": "Taken"})
+    assert rename.status_code == 401
+    assert impostor.post(f"/communities/{community_id}/leave").status_code == 200
+    assert owner.get(f"/communities/{community_id}").data["role"] == "owner"
+
+
+def test_member_roster_requires_membership_and_uses_public_names(existing_guest_community):
+    owner, community_id = existing_guest_community
+    roster = f"/communities/{community_id}/members"
+    assert APIClient().get(roster).status_code == 403
+
+    student = get_user_model().objects.create(username="synthetic-provider|example")
+    member = APIClient()
+    member.force_authenticate(user=student)
+    assert member.post(f"/communities/{community_id}/join").status_code == 200
+
+    listed = owner.get(roster)
+    assert listed.status_code == 200
+    assert listed.data["items"][0]["display_name"] == "Member"
+    channel_id = owner.get(f"/communities/{community_id}/channels").data[0]["id"]
+    messages = f"/communities/{community_id}/channels/{channel_id}/messages"
+    assert member.post(messages, {"content": "Hello"}).data["author_name"] == "Member"
+
+
+def test_channel_unlock_respects_a_shared_budget(existing_guest_community):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    owner, community_id = existing_guest_community
+    channels = f"/communities/{community_id}/channels"
+    created = owner.post(channels, {"name": "locked", "password": "fixture-passphrase"})
+    assert created.status_code == 201
+    channel_id = created.data["id"]
+    unlock = f"{channels}/{channel_id}/unlock"
+    password = {"password": "fixture-passphrase"}
+    guest = APIClient()
+    assert guest.post(f"/communities/{community_id}/join").status_code == 200
+
+    channel = Channel.objects.get(pk=channel_id)
+    channel.unlock_attempts = [timezone.now()] * 10
+    channel.save(update_fields=["unlock_attempts"])
+    assert guest.post(unlock, password).status_code == 429
+
+    channel.unlock_attempts = [timezone.now() - timedelta(minutes=2)] * 10
+    channel.save(update_fields=["unlock_attempts"])
+    assert guest.post(unlock, password).status_code == 200
+    channel.refresh_from_db()
+    assert channel.unlock_attempts == []
+
+
+def test_channel_unlock_budget_is_spent_only_by_wrong_passphrases(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channels = f"/communities/{community_id}/channels"
+    created = owner.post(channels, {"name": "locked", "password": "fixture-passphrase"})
+    assert created.status_code == 201
+    unlock = f"{channels}/{created.data['id']}/unlock"
+
+    def member():
+        client = APIClient()
+        assert client.post(f"/communities/{community_id}/join").status_code == 200
+        return client
+
+    # More members than the budget, each entering the right passphrase once.
+    for _ in range(UNLOCK_ATTEMPT_LIMIT + 5):
+        assert member().post(unlock, {"password": "fixture-passphrase"}).status_code == 200
+
+    guesser = member()
+    for _ in range(UNLOCK_ATTEMPT_LIMIT):
+        assert guesser.post(unlock, {"password": "wrong"}).status_code == 403
+    assert guesser.post(unlock, {"password": "wrong"}).status_code == 429
+    assert member().post(unlock, {"password": "fixture-passphrase"}).status_code == 429

@@ -19,6 +19,9 @@ from .models import (
     LISTING_CATEGORIES,
     MAX_FILTER_LENGTH,
     MAX_LIMIT,
+    MAX_LISTING_ADDRESS,
+    MAX_LISTING_NAME,
+    MAX_LISTING_OPENING_HOURS,
     MAX_OFFSET,
     Borough,
     Review,
@@ -94,7 +97,7 @@ class Coordinates:
 
 
 def neighborhood_centre(name: str) -> Coordinates | None:
-    """The mean coordinates of every spot in neighborhood ``name``, or None if it has none.
+    """The mean coordinates of imported spots in neighborhood ``name``, or None if it has none.
 
     Matched the way the ``neighborhood`` filter matches: case-insensitive and
     exact, so "Greenwich" does not stand in for "Greenwich Village".
@@ -104,10 +107,11 @@ def neighborhood_centre(name: str) -> Coordinates | None:
     in the water. Longitude can be averaged directly because no neighborhood in
     the city straddles the antimeridian.
     """
-    centre = (
-        StudySpot.objects.public()
-        .filter(neighborhood__iexact=name)
-        .aggregate(latitude=Avg("latitude"), longitude=Avg("longitude"))
+    # Imported spots only, not ``public()``: an approved listing is placed by
+    # its owner, and letting it count would let one listing drag the centre
+    # that every other spot's distance is measured from.
+    centre = StudySpot.objects.filter(owner__isnull=True, neighborhood__iexact=name).aggregate(
+        latitude=Avg("latitude"), longitude=Avg("longitude")
     )
     # Both columns are NOT NULL, so the means are absent together: exactly
     # when no row matched.
@@ -144,6 +148,14 @@ class ListingSerializer(serializers.ModelSerializer):
     quietly ignored.
     """
 
+    # Bounded here rather than on the model, unlike description; see
+    # MAX_LISTING_NAME. neighborhood needs no bound: validate() only accepts
+    # a name some imported spot in the borough already has.
+    name = serializers.CharField(max_length=MAX_LISTING_NAME)
+    address = serializers.CharField(max_length=MAX_LISTING_ADDRESS, required=False, allow_null=True)
+    opening_hours = serializers.CharField(
+        max_length=MAX_LISTING_OPENING_HOURS, required=False, allow_null=True
+    )
     borough = BoroughField()
     category = serializers.ChoiceField(
         choices=LISTING_CATEGORIES,
@@ -187,6 +199,37 @@ class ListingSerializer(serializers.ModelSerializer):
                 {name: "This field cannot be set on a listing." for name in unknown}
             )
         return super().to_internal_value(data)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        existing = self.instance
+        if existing is None or "latitude" in attrs or "longitude" in attrs:
+            latitude = attrs.get("latitude", getattr(existing, "latitude", None))
+            longitude = attrs.get("longitude", getattr(existing, "longitude", None))
+            # Use the same bounding box as the listing form. Neighborhood
+            # ordering remains anchored to imports even inside this box.
+            if not (40.45 <= latitude <= 40.95 and -74.30 <= longitude <= -73.65):
+                raise serializers.ValidationError(
+                    {"latitude": "Choose coordinates within New York City."}
+                )
+        neighborhood = attrs.get("neighborhood", getattr(existing, "neighborhood", None))
+        borough = attrs.get("borough", getattr(existing, "borough", None))
+        # Checked only when the pair changes, so re-sending a stored value is
+        # never rejected, including on a listing saved before this rule.
+        changed = existing is None or (neighborhood, borough) != (
+            existing.neighborhood,
+            existing.borough,
+        )
+        if (
+            changed
+            and neighborhood
+            and not StudySpot.objects.filter(
+                owner__isnull=True, borough=borough, neighborhood__iexact=neighborhood
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                {"neighborhood": "Choose an existing neighborhood in this borough."}
+            )
+        return attrs
 
 
 def filter_field(help_text: str) -> serializers.CharField:

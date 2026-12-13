@@ -59,7 +59,7 @@ class Notifications(CommunityView):
             joined = Q(**{community + "__in": memberships.values("community_id")})
             owner = joined & Q(
                 channel__community__owner__isnull=True,
-                channel__community_id__in=request.session.get("guest_communities", []),
+                channel__community__guest_owner_id=guest_id(request),
             )
             mod = Q(pk__in=[])
             member = joined & ~owner

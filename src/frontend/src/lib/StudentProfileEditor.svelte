@@ -78,7 +78,6 @@
 
 	function searchSpot(value: string) {
 		spotQuery = value;
-		selectedSpot = null;
 		suggestions = [];
 		clearTimeout(timer);
 		const request = ++latestSearch;

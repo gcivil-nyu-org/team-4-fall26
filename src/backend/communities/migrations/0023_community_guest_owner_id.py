@@ -15,12 +15,14 @@ def record_active_guest_owners(apps, schema_editor):
     # Historical ownership was granted by the server-side session. Recover only
     # owners we can verify from those sessions.
     owners = {}
+    sessions = 0
     for data in (
         Session.objects.using(db)
         .filter(expire_date__gt=timezone.now())
         .values_list("session_data", flat=True)
         .iterator()
     ):
+        sessions += 1
         session = store.decode(data)
         guest_id = session.get("community_guest_id")
         if isinstance(guest_id, str) and 0 < len(guest_id) <= 32:
@@ -31,6 +33,13 @@ def record_active_guest_owners(apps, schema_editor):
     for community in records:
         community.guest_owner_id = owners[community.pk]
     Community.objects.using(db).bulk_update(records, ["guest_owner_id"], batch_size=500)
+    # SessionBase.decode returns {} for a session signed with an earlier
+    # SECRET_KEY, so a rotated key recovers nothing without failing. Report the
+    # counts so a migrate run shows how much of the backfill actually landed.
+    print(
+        f"\n  Recovered {len(records)} of {communities.count()} guest community owners "
+        f"from {sessions} active sessions."
+    )
 
 
 class Migration(migrations.Migration):

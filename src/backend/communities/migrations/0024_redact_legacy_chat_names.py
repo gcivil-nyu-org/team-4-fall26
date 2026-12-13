@@ -12,7 +12,9 @@ def redact_legacy_chat_names(apps, schema_editor):
     ):
         rows = apps.get_model("communities", model).objects.using(db)
         for column in columns:
-            rows.filter(**{f"{column}__regex": r"^[a-zA-Z0-9_.-]+\|"}).update(**{column: "Member"})
+            # The same rule as public_account_name: no chosen or generated
+            # name can contain "|", so any name that does is a provider subject.
+            rows.filter(**{f"{column}__contains": "|"}).update(**{column: "Member"})
 
 
 class Migration(migrations.Migration):

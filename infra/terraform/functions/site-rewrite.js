@@ -22,8 +22,11 @@ function handler(event) {
 
 	// Profile URLs used a path segment before this route was prerendered.
 	// Redirect first so the browser and its Back history get the canonical URL.
-	var legacyProfile = /^\/people\/([a-zA-Z0-9_-]+)\/?$/.exec(uri);
-	if (legacyProfile && legacyProfile[1] !== 'profile') {
+	// Usernames may contain dots (accounts.models.USERNAME_PATTERN), so a dot
+	// here does not mean a static asset; the only real file below /people/ is
+	// the profile shell itself.
+	var legacyProfile = /^\/people\/([a-zA-Z0-9_.-]+)\/?$/.exec(uri);
+	if (legacyProfile && legacyProfile[1] !== 'profile' && legacyProfile[1] !== 'profile.html') {
 		return {
 			statusCode: 302,
 			headers: {

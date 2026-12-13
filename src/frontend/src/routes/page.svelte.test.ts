@@ -16,10 +16,11 @@ import Home from './+page.svelte';
 import type { Facets, NearbySpotPage, SpotPage, StudySpot } from '$lib/contract';
 import type { NeighborhoodGroup } from '$lib/near';
 
-const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
+const { goto, replaceState } = vi.hoisted(() => ({ goto: vi.fn(), replaceState: vi.fn() }));
 vi.mock('$app/navigation', async (original) => ({
 	...(await original<typeof import('$app/navigation')>()),
-	goto
+	goto,
+	replaceState
 }));
 
 /** What the build-time loader hands the page: the picker's neighborhoods. */
@@ -120,6 +121,7 @@ function lastRequest(): { path: string; parameters: URLSearchParams } {
 
 beforeEach(() => {
 	calls = [];
+	replaceState.mockClear();
 	realFetch = globalThis.fetch;
 
 	globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -129,6 +131,11 @@ beforeEach(() => {
 		if (url.pathname === '/api/spots/facets') return json(FACETS);
 
 		if (url.pathname === '/api/spots/search') {
+			if (url.searchParams.has('near_lat') || url.searchParams.has('near_neighborhood')) {
+				return url.searchParams.get('offset') === '0'
+					? json(nearbyPage(spot('facdb:jefferson', 'Jefferson Market Library'), 412, true))
+					: json(nearbyPage(spot('facdb:hudson', 'Hudson Park Library'), 980, false));
+			}
 			// A distinct second page: the keyed `each` would throw on a repeat.
 			return url.searchParams.get('offset') === '0'
 				? json(onePage(spot('facdb:bobst', 'Bobst Library'), true))
@@ -168,6 +175,16 @@ describe('the search box', () => {
 		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
 		expect(lastRequest().path).toBe('/api/spots/search');
 		expect(lastRequest().parameters.get('q')).toBe('library');
+	});
+
+	it('stores an applied search in the current URL', async () => {
+		renderHome();
+
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+
+		expect(replaceState).toHaveBeenLastCalledWith('?q=library', {});
 	});
 
 	it('stops a filter searching for a word deleted from it', async () => {
@@ -642,7 +659,7 @@ describe('Near me', () => {
 		await expect.element(page.getByRole('alert').getByText(/Try again/)).toBeInTheDocument();
 	});
 
-	it('empties the search box, because a search cannot be ordered by distance', async () => {
+	it('keeps the search and orders its matches by distance', async () => {
 		allow();
 		renderHome();
 		await box().fill('library');
@@ -652,8 +669,9 @@ describe('Near me', () => {
 		await nearMe().click();
 
 		await expect.element(page.getByText('400 m from you')).toBeInTheDocument();
-		expect((box().element() as HTMLInputElement).value).toBe('');
-		expect(lastRequest().parameters.has('q')).toBe(false);
+		expect((box().element() as HTMLInputElement).value).toBe('library');
+		expect(lastRequest().parameters.get('q')).toBe('library');
+		expect(lastRequest().parameters.get('near_lat')).toBe('40.7336');
 	});
 });
 
@@ -698,7 +716,7 @@ describe('Nearest first from a neighborhood', () => {
 		expect(lastRequest().parameters.get('offset')).toBe('1');
 	});
 
-	it('empties the search box, because a search cannot be ordered by distance', async () => {
+	it('keeps a search when a neighborhood is selected', async () => {
 		renderHome();
 		await box().fill('library');
 		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
@@ -707,11 +725,12 @@ describe('Nearest first from a neighborhood', () => {
 		await picker().selectOptions('Greenwich Village');
 
 		await expect.element(page.getByText('400 m from Greenwich Village')).toBeInTheDocument();
-		expect((box().element() as HTMLInputElement).value).toBe('');
-		expect(lastRequest().parameters.has('q')).toBe(false);
+		expect((box().element() as HTMLInputElement).value).toBe('library');
+		expect(lastRequest().parameters.get('q')).toBe('library');
+		expect(lastRequest().parameters.get('near_neighborhood')).toBe('Greenwich Village');
 	});
 
-	it('ends when a search is typed', async () => {
+	it('keeps the neighborhood when a search is typed', async () => {
 		renderHome();
 		await openFilters();
 		await picker().selectOptions('Greenwich Village');
@@ -719,10 +738,12 @@ describe('Nearest first from a neighborhood', () => {
 
 		await box().fill('library');
 
-		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await expect.poll(() => lastRequest().path).toBe('/api/spots/search');
+		await expect.element(page.getByText('Jefferson Market Library')).toBeInTheDocument();
 		expect(lastRequest().path).toBe('/api/spots/search');
-		expect(lastRequest().parameters.has('near_neighborhood')).toBe(false);
-		expect((picker().element() as HTMLSelectElement).value).toBe('');
+		expect(lastRequest().parameters.get('q')).toBe('library');
+		expect(lastRequest().parameters.get('near_neighborhood')).toBe('Greenwich Village');
+		expect((picker().element() as HTMLSelectElement).value).toBe('Greenwich Village');
 	});
 
 	it('survives Clear filters, which only clears the filters', async () => {

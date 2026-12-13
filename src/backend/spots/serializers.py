@@ -326,25 +326,8 @@ class StrictQuerySerializer(serializers.Serializer):
         return super().to_internal_value(data)
 
 
-class SpotQuerySerializer(StrictQuerySerializer):
-    """Query parameters for ``GET /spots``. Unknown parameters are rejected."""
-
-    name = filter_field("Case-insensitive substring match on the spot name.")
-    neighborhood = filter_field("Case-insensitive exact match on the neighborhood name.")
-    category = filter_field(
-        "Case-insensitive exact match on the category. The vocabulary belongs to the "
-        "importer rather than to this endpoint, so the values a snapshot actually "
-        "contains are what GET /spots/facets reports."
-    )
-    free_public_wifi = wifi_field()
-    no_purchase_needed = cost_field()
-    indoor_seating = indoor_seating_field()
-    borough = borough_field()
-    university = filter_field(
-        "Case-insensitive exact match on the institution a spot belongs to. Only "
-        "records the importer takes from a curated campus list carry one, so "
-        "every other spot is excluded when this filter is used."
-    )
+class NearQuerySerializer(StrictQuerySerializer):
+    """Shared distance-ordering parameters for listing and search queries."""
 
     near_lat = serializers.FloatField(
         required=False,
@@ -416,7 +399,31 @@ class SpotQuerySerializer(StrictQuerySerializer):
         )
 
 
-class SpotSearchQuerySerializer(StrictQuerySerializer):
+class SpotQuerySerializer(NearQuerySerializer):
+    """Query parameters for ``GET /spots``. Unknown parameters are rejected."""
+
+    name = filter_field("Case-insensitive substring match on the spot name.")
+    neighborhood = filter_field("Case-insensitive exact match on the neighborhood name.")
+    category = filter_field(
+        "Case-insensitive exact match on the category. The vocabulary belongs to the "
+        "importer rather than to this endpoint, so the values a snapshot actually "
+        "contains are what GET /spots/facets reports."
+    )
+    free_public_wifi = wifi_field()
+    no_purchase_needed = cost_field()
+    indoor_seating = indoor_seating_field()
+    borough = borough_field()
+    university = filter_field(
+        "Case-insensitive exact match on the institution a spot belongs to. Only "
+        "records the importer takes from a curated campus list carry one, so "
+        "every other spot is excluded when this filter is used."
+    )
+
+    limit = limit_field()
+    offset = offset_field()
+
+
+class SpotSearchQuerySerializer(NearQuerySerializer):
     """Query parameters for ``GET /spots/search``. Unknown parameters are rejected."""
 
     q = serializers.CharField(

@@ -65,4 +65,31 @@ describe('community request errors', () => {
 			status: 502
 		});
 	});
+
+	it('keeps validation details for forms to display beside the relevant control', async () => {
+		const details = [
+			{ field: 'body.courses', message: 'Provide up to 30 values.', type: 'invalid' }
+		];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				async () =>
+					new Response(
+						JSON.stringify({
+							error: {
+								code: 'validation_error',
+								message: 'The request could not be validated.',
+								details
+							}
+						}),
+						{ status: 422 }
+					)
+			)
+		);
+
+		await expect(communityRequest('/people/me')).rejects.toMatchObject({
+			code: 'validation_error',
+			details
+		});
+	});
 });

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { communityRequest } from './communities';
-	import { searchSpots } from './api';
+	import { ApiError, searchSpots } from './api';
 
 	type Spot = {
 		id: string;
@@ -56,6 +56,26 @@
 	});
 	onDestroy(() => clearTimeout(timer));
 
+	function saveErrorMessage(error: unknown): string {
+		if (error instanceof ApiError && error.code === 'validation_error') {
+			const labels: Record<string, string> = {
+				'body.courses': 'Courses',
+				'body.topics': 'Study topics',
+				'body.school': 'School',
+				'body.study_spot_id': 'Preferred study spot'
+			};
+			const messages = error.details
+				.filter((detail) => detail.message.trim())
+				.map((detail) =>
+					detail.field && labels[detail.field]
+						? `${labels[detail.field]}: ${detail.message}`
+						: detail.message
+				);
+			return [...new Set(messages)].join(' ') || error.message;
+		}
+		return error instanceof Error ? error.message : 'Could not save your profile.';
+	}
+
 	function searchSpot(value: string) {
 		spotQuery = value;
 		selectedSpot = null;
@@ -94,7 +114,7 @@
 			});
 			status = 'Your profile has been saved.';
 		} catch (error) {
-			status = error instanceof Error ? error.message : 'Could not save your profile.';
+			status = saveErrorMessage(error);
 		} finally {
 			saving = false;
 		}

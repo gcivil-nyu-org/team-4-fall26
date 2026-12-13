@@ -31,6 +31,51 @@ def room(request, members):
     return owner, member, f"/dms/{conversation}"
 
 
+@pytest.mark.parametrize("mode", ["message", "attachment", "poll", "edit"])
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        pytest.param("", "blank", id="empty"),
+        pytest.param(" \t\r\n\u00a0", "blank", id="whitespace"),
+        pytest.param("\u200b", "invisible", id="zero-width-space"),
+        pytest.param("\u200c\u200d\u2060\ufeff\u00ad\u202e\u202c", "invisible", id="controls"),
+        pytest.param("\u0301\ufe0f", "invisible", id="marks"),
+        pytest.param("\u115f\u1160\u2800\u3164\uffa0", "invisible", id="fillers"),
+        pytest.param("\ue000\u0378", "invisible", id="private-and-unassigned"),
+        pytest.param("\u200b数学 لِلجبر 👩\u200d💻\ufe0f\u202eabc\u202c", "visible", id="formatted"),
+        pytest.param("\u200b７", "visible", id="number"),
+        pytest.param("\u200b!", "visible", id="punctuation"),
+        pytest.param("\u200b☕", "visible", id="symbol"),
+    ],
+)
+def test_message_text_requires_a_visible_base_without_removing_characters(room, mode, text, kind):
+    owner, member, base = room
+    url = base + "/messages"
+    target = url
+    if mode == "edit":
+        original = owner.post(url, {"content": "Original"}).data
+        target = f"{url}/{original['id']}"
+    before = member.get(url).data["items"]
+    payload: dict[str, object] = {"content": text}
+    if mode == "attachment":
+        payload["file"] = SimpleUploadedFile("notes.txt", b"Study notes")
+    elif mode == "poll":
+        payload["options"] = ["A", "B"]
+    write = owner.patch if mode == "edit" else owner.post
+    response = write(target, payload, format="multipart" if mode == "attachment" else "json")
+    accepted = kind == "visible" or (kind == "blank" and mode == "attachment")
+    expected_status = (200 if mode == "edit" else 201) if accepted else 422
+    assert response.status_code == expected_status, response.data
+    if accepted:
+        expected_content = text if kind == "visible" else ""
+        assert response.data["content"] == expected_content
+        stored = member.get(f"{url}/{response.data['id']}").data
+        assert stored["content"] == expected_content
+    else:
+        assert response.data["error"]["code"] == "validation_error"
+        assert member.get(url).data["items"] == before
+
+
 def test_thread_partition_and_page_boundaries(room):
     owner, member, base = room
     url = base + "/messages"

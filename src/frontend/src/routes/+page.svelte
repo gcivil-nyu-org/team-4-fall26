@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Aliased because `page` is a local name for a page of results throughout
 	// this file, which is a different thing entirely.
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page as route } from '$app/state';
 	import BestSeats from '$lib/landing/BestSeats.svelte';
@@ -22,6 +22,7 @@
 	import type LocomotiveScroll from 'locomotive-scroll';
 	import 'locomotive-scroll/locomotive-scroll.css';
 	import { onMount, tick } from 'svelte';
+	import { SvelteURLSearchParams } from 'svelte/reactivity';
 	import {
 		ApiError,
 		DEFAULT_LIMIT,
@@ -94,6 +95,50 @@
 
 	type Applied = { query: string; filters: SpotFilters; near: Near | null };
 
+	const TEXT_FILTERS = ['borough', 'category', 'university'] as const;
+	const BOOLEAN_FILTERS = ['free_public_wifi', 'no_purchase_needed', 'indoor_seating'] as const;
+
+	function readApplied(url: URL): Applied {
+		const filters: SpotFilters = {};
+		for (const field of TEXT_FILTERS) {
+			const value = url.searchParams.get(field)?.trim();
+			if (value) filters[field] = value;
+		}
+		for (const field of BOOLEAN_FILTERS) {
+			const value = url.searchParams.get(field);
+			if (value === 'true') filters[field] = true;
+			else if (value === 'false') filters[field] = false;
+		}
+
+		const latitudeValue = url.searchParams.get('near_lat');
+		const longitudeValue = url.searchParams.get('near_lng');
+		const latitude = Number(latitudeValue);
+		const longitude = Number(longitudeValue);
+		const neighborhood = url.searchParams.get('near_neighborhood')?.trim();
+		const near =
+			latitudeValue !== null &&
+			longitudeValue !== null &&
+			Number.isFinite(latitude) &&
+			Number.isFinite(longitude) &&
+			latitude >= -90 &&
+			latitude <= 90 &&
+			longitude >= -180 &&
+			longitude <= 180
+				? { kind: 'point' as const, latitude, longitude }
+				: neighborhood
+					? { kind: 'neighborhood' as const, name: neighborhood }
+					: null;
+
+		return { query: url.searchParams.get('q')?.trim() ?? '', filters, near };
+	}
+
+	function readShown(url: URL): number {
+		const shown = Number(url.searchParams.get('shown'));
+		return Number.isSafeInteger(shown) && shown > DEFAULT_LIMIT
+			? Math.min(shown, 100)
+			: DEFAULT_LIMIT;
+	}
+
 	const FIELD_LABELS: Record<string, string> = {
 		'query.q': 'Search',
 		'query.university': 'Campus',
@@ -117,9 +162,8 @@
 	 * Where results are ordered from, nearest first, or null for the usual order.
 	 *
 	 * Kept apart from `filters` because it narrows nothing: Clear filters leaves
-	 * it alone, and only "Stop sorting by distance" or a search ends it. It and
-	 * the search box exclude each other, because the ranked search orders by
-	 * relevance and takes no point -- so setting one empties the other.
+	 * it alone, and only "Stop sorting by distance" ends it. A search and a
+	 * point combine: matching spots are ordered nearest first.
 	 */
 	let near = $state<Near | null>(null);
 	let locating = $state(false);
@@ -179,11 +223,7 @@
 	 */
 	let view = $state<'list' | 'map'>('list');
 
-	let applied = $state<Applied>({
-		query: '',
-		filters: {},
-		near: null
-	});
+	let applied = $state<Applied>({ query: '', filters: {}, near: null });
 
 	/** Who the distances on the cards are measured from, for their wording. */
 	let distanceFrom = $derived(
@@ -308,6 +348,35 @@
 		if (!sameApplied(applied, next)) applied = next;
 	}
 
+	function syncUrl(next: Applied = applied): void {
+		const parameters = new SvelteURLSearchParams();
+		if (next.query) parameters.set('q', next.query);
+		for (const field of TEXT_FILTERS) {
+			const value = next.filters[field];
+			if (value) parameters.set(field, value);
+		}
+		for (const field of BOOLEAN_FILTERS) {
+			const value = next.filters[field];
+			if (value !== undefined) parameters.set(field, String(value));
+		}
+		if (next.near?.kind === 'point') {
+			parameters.set('near_lat', String(next.near.latitude));
+			parameters.set('near_lng', String(next.near.longitude));
+		} else if (next.near?.kind === 'neighborhood') {
+			parameters.set('near_neighborhood', next.near.name);
+		}
+		if (spots.length > DEFAULT_LIMIT) parameters.set('shown', String(Math.min(spots.length, 100)));
+		if (view === 'map') parameters.set('view', 'map');
+
+		const target = `${route.url.pathname}${parameters.size ? `?${parameters}` : ''}`;
+		if (target !== route.url.pathname + route.url.search) {
+			// The target is the current route with only validated query parameters
+			// replaced, rather than a navigation to another route.
+			// eslint-disable-next-line svelte/no-navigation-without-resolve
+			replaceState(target, {});
+		}
+	}
+
 	function describe(error: unknown): string {
 		if (error instanceof ApiError) {
 			if (error.code === 'database_unavailable') {
@@ -337,13 +406,12 @@
 	}
 
 	/**
-	 * Run whichever request the current query and filters call for.
-	 *
-	 * A query ranks; a point orders by distance; filters alone list. With none
-	 * of them there is nothing to show, so the page returns to the state it
-	 * loaded in rather than fetching everything.
+	 * Run whichever request the current query and filters call for. A query and
+	 * a point combine into matching spots ordered nearest first. With none of
+	 * them there is nothing to show, so the page returns to the state it loaded
+	 * in rather than fetching everything.
 	 */
-	async function run(everything = false): Promise<void> {
+	async function run(everything = false, limit = DEFAULT_LIMIT): Promise<void> {
 		const search = ++latestSearch;
 		const trimmed = query.trim();
 		const asked: Applied = { query: trimmed, filters: { ...filters }, near };
@@ -352,6 +420,7 @@
 
 		if (!asked.query && !filtering && asked.near === null && !everything) {
 			setApplied(asked);
+			syncUrl(asked);
 			errorMessage = '';
 			status = 'idle';
 			spots = [];
@@ -365,10 +434,14 @@
 
 		try {
 			const page = asked.query
-				? await searchSpots(asked.query, { limit: DEFAULT_LIMIT, filters: asked.filters })
+				? await searchSpots(asked.query, {
+						limit,
+						filters: asked.filters,
+						near: asked.near ?? undefined
+					})
 				: asked.near
-					? await listSpotsNear(asked.near, { limit: DEFAULT_LIMIT, filters: asked.filters })
-					: await listSpots({ limit: DEFAULT_LIMIT, filters: asked.filters });
+					? await listSpotsNear(asked.near, { limit, filters: asked.filters })
+					: await listSpots({ limit, filters: asked.filters });
 			if (search !== latestSearch) return;
 
 			setApplied(asked);
@@ -376,6 +449,7 @@
 			total = page.pagination.total;
 			hasMore = page.pagination.has_more;
 			status = 'loaded';
+			syncUrl(asked);
 		} catch (error) {
 			if (search !== latestSearch) return;
 
@@ -400,13 +474,11 @@
 	 */
 	function handleQueryInput(next: string): void {
 		query = next;
-		if (next.trim()) leaveNear();
 		runSoon();
 	}
 
 	function handleSearch(submitted: string): void {
 		query = submitted;
-		if (submitted.trim()) leaveNear();
 		runNow();
 	}
 
@@ -421,9 +493,8 @@
 		near = null;
 	}
 
-	/** Order by distance from `next`, which ends any search in the box. */
+	/** Order matching spots by distance from `next`. */
 	function useNear(next: Near): void {
-		query = '';
 		near = next;
 		nearNotice = '';
 		runNow();
@@ -531,6 +602,7 @@
 	 */
 	async function showMap(): Promise<void> {
 		view = 'map';
+		syncUrl();
 		if (status === 'idle') await run(true);
 
 		// Results arriving shrink the hero out of the way, as a transition. Aim
@@ -549,16 +621,36 @@
 		results?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
 	}
 
+	function setView(next: 'list' | 'map'): void {
+		view = next;
+		syncUrl();
+	}
+
 	/**
 	 * `?view=map` opens the map, which is how the header's Map tab reaches it
 	 * from the detail pages and from Communities.
 	 *
-	 * Read, never written: switching views with the toggle leaves the URL
-	 * alone, so the back button goes back to wherever someone came from rather
-	 * than stepping through every time they changed their mind.
+	 * It is also written when the homepage changes view, so a shared results URL
+	 * opens the same representation.
 	 */
 	$effect(() => {
-		if (route.url.searchParams.get('view') === 'map') void showMap();
+		if (route.url.searchParams.get('view') === 'map' && view !== 'map') void showMap();
+	});
+
+	// A URL is the durable form of a result set: it survives a refresh, a shared
+	// link, and navigation back from a spot page. Start the matching request
+	// after mount so static prerendering still writes an empty homepage shell.
+	onMount(() => {
+		const restored = readApplied(route.url);
+		if (
+			status === 'idle' &&
+			(restored.query || Object.keys(restored.filters).length > 0 || restored.near !== null)
+		) {
+			query = restored.query;
+			filters = restored.filters;
+			near = restored.near;
+			void run(false, readShown(route.url));
+		}
 	});
 
 	async function handleShowMore(): Promise<void> {
@@ -571,7 +663,7 @@
 			// page already on screen, which the box may since have been typed in.
 			const options = { limit: DEFAULT_LIMIT, offset: spots.length, filters: applied.filters };
 			const page = applied.query
-				? await searchSpots(applied.query, options)
+				? await searchSpots(applied.query, { ...options, near: applied.near ?? undefined })
 				: applied.near
 					? await listSpotsNear(applied.near, options)
 					: await listSpots(options);
@@ -579,6 +671,7 @@
 
 			spots = [...spots, ...page.items];
 			hasMore = page.pagination.has_more;
+			syncUrl();
 		} catch (error) {
 			if (search !== latestSearch) return;
 			errorMessage = describe(error);
@@ -746,7 +839,7 @@
 							{loadingMore}
 							{view}
 							{distanceFrom}
-							onView={(next) => (view = next)}
+							onView={setView}
 							onShowMore={handleShowMore}
 						/>
 					{/if}

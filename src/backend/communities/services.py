@@ -5,13 +5,22 @@ import secrets
 from datetime import datetime, timedelta
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.hashers import make_password
+from django.contrib.auth.hashers import check_password, make_password
 from django.db import models, transaction
 from django.db.models import F
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
 
-from .models import Ban, Channel, Community, GuestMembership, Invite, Membership, ModerationEvent
+from .models import (
+    UNLOCK_ATTEMPT_LIMIT,
+    Ban,
+    Channel,
+    Community,
+    GuestMembership,
+    Invite,
+    Membership,
+    ModerationEvent,
+)
 from .permissions import Action, GuestOwner, require, role_for
 
 MAX_OWNED = 5
@@ -19,7 +28,6 @@ MAX_JOINED = 100
 MAX_MEMBERS = 1000
 MAX_CHANNELS = 20
 MAX_INVITES = 10
-UNLOCK_ATTEMPT_LIMIT = 10
 UNLOCK_WINDOW = timedelta(minutes=1)
 
 
@@ -128,18 +136,39 @@ def create_channel(community: Community, user: object, name: str, password: str 
     )
 
 
+def check_channel_passphrase(channel: Channel, password: str) -> None:
+    """Raise unless ``password`` unlocks ``channel``, within its shared budget.
+
+    The budget lives on the channel row, so it holds across sessions, API
+    processes and source addresses. Only wrong passphrases spend it: a slot is
+    reserved before hashing, so concurrent guesses cannot overshoot the limit,
+    and handed back when the passphrase is right, so a room full of members
+    entering it at once is never throttled.
+    """
+    reserved = _reserve_unlock_attempt(channel.pk)
+    if not check_password(password, channel.password_hash):
+        raise PermissionDenied("That passphrase didn’t unlock this channel.")
+    _release_unlock_attempt(channel.pk, reserved)
+
+
 @transaction.atomic
-def reserve_channel_unlock(channel_id: int) -> None:
-    """Share the password-check budget across sessions and API processes."""
-    channel = Channel.objects.select_for_update().filter(pk=channel_id).first()
-    if channel is None:
-        raise NotFound("Channel not found.")
+def _reserve_unlock_attempt(channel_id: int) -> datetime:
+    channel = Channel.objects.select_for_update().get(pk=channel_id)
     now = timezone.now()
     recent = [attempt for attempt in channel.unlock_attempts if attempt > now - UNLOCK_WINDOW]
     if len(recent) >= UNLOCK_ATTEMPT_LIMIT:
         raise Throttled(wait=(min(recent) + UNLOCK_WINDOW - now).total_seconds())
     channel.unlock_attempts = [*recent, now]
     channel.save(update_fields=["unlock_attempts"])
+    return now
+
+
+@transaction.atomic
+def _release_unlock_attempt(channel_id: int, reserved: datetime) -> None:
+    channel = Channel.objects.select_for_update().get(pk=channel_id)
+    if reserved in channel.unlock_attempts:
+        channel.unlock_attempts.remove(reserved)
+        channel.save(update_fields=["unlock_attempts"])
 
 
 @transaction.atomic

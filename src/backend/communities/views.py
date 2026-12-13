@@ -5,7 +5,6 @@ from datetime import datetime
 
 from django.conf import settings
 from django.contrib.auth import SESSION_KEY, get_user_model
-from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, Q
@@ -467,9 +466,7 @@ class ChannelUnlock(CommunityView):
             and role not in {"owner", "moderator"}
             and str(channel.pk) not in unlocked
         ):
-            services.reserve_channel_unlock(channel.pk)
-            if not check_password(parsed.validated_data["password"], channel.password_hash):
-                raise PermissionDenied("That passphrase didn’t unlock this channel.")
+            services.check_channel_passphrase(channel, parsed.validated_data["password"])
         unlocked.add(str(channel.pk))
         request.session["unlocked_channels"] = sorted(unlocked)
         return Response(

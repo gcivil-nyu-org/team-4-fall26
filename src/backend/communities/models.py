@@ -9,6 +9,9 @@ from django.db.models.functions import Lower
 
 VISIBLE_MESSAGES = models.Q(deleted_at__isnull=True, hidden_at__isnull=True)
 
+# Wrong passphrases a locked channel accepts per window, across every session.
+UNLOCK_ATTEMPT_LIMIT = 10
+
 
 class Community(models.Model):
     name = models.CharField(max_length=100)
@@ -70,7 +73,9 @@ class Channel(models.Model):
     position = models.PositiveSmallIntegerField(default=0)
     private = models.BooleanField(default=False)
     password_hash = models.CharField(max_length=128, blank=True)
-    unlock_attempts = ArrayField(models.DateTimeField(), default=list, size=10, editable=False)
+    unlock_attempts = ArrayField(
+        models.DateTimeField(), default=list, size=UNLOCK_ATTEMPT_LIMIT, editable=False
+    )
     read_only = models.BooleanField(default=False)
     slowmode_seconds = models.PositiveIntegerField(default=0)
     topic = models.CharField(max_length=256, blank=True)

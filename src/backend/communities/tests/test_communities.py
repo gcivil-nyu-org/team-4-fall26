@@ -6,7 +6,7 @@ from rest_framework.test import APIClient
 
 from accounts.authentication import Identity
 from communities import services
-from communities.models import Ban, Channel, Community, Membership
+from communities.models import UNLOCK_ATTEMPT_LIMIT, Ban, Channel, Community, Membership
 
 pytestmark = pytest.mark.django_db
 
@@ -364,4 +364,27 @@ def test_channel_unlock_respects_a_shared_budget(existing_guest_community):
     channel.save(update_fields=["unlock_attempts"])
     assert guest.post(unlock, password).status_code == 200
     channel.refresh_from_db()
-    assert len(channel.unlock_attempts) == 1
+    assert channel.unlock_attempts == []
+
+
+def test_channel_unlock_budget_is_spent_only_by_wrong_passphrases(existing_guest_community):
+    owner, community_id = existing_guest_community
+    channels = f"/communities/{community_id}/channels"
+    created = owner.post(channels, {"name": "locked", "password": "fixture-passphrase"})
+    assert created.status_code == 201
+    unlock = f"{channels}/{created.data['id']}/unlock"
+
+    def member():
+        client = APIClient()
+        assert client.post(f"/communities/{community_id}/join").status_code == 200
+        return client
+
+    # More members than the budget, each entering the right passphrase once.
+    for _ in range(UNLOCK_ATTEMPT_LIMIT + 5):
+        assert member().post(unlock, {"password": "fixture-passphrase"}).status_code == 200
+
+    guesser = member()
+    for _ in range(UNLOCK_ATTEMPT_LIMIT):
+        assert guesser.post(unlock, {"password": "wrong"}).status_code == 403
+    assert guesser.post(unlock, {"password": "wrong"}).status_code == 429
+    assert member().post(unlock, {"password": "fixture-passphrase"}).status_code == 429

@@ -493,8 +493,8 @@ class ChannelDetail(CommunityView):
             if not remaining:
                 raise serializers.ValidationError("Keep at least one channel in the community.")
             channel.delete()
-            for index, channel in enumerate(remaining):
-                channel.position = index
+            for index, kept in enumerate(remaining):
+                kept.position = index
             Channel.objects.bulk_update(remaining, ["position"])
         return Response(status=204)
 

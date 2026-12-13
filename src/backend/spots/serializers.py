@@ -19,6 +19,9 @@ from .models import (
     LISTING_CATEGORIES,
     MAX_FILTER_LENGTH,
     MAX_LIMIT,
+    MAX_LISTING_ADDRESS,
+    MAX_LISTING_NAME,
+    MAX_LISTING_OPENING_HOURS,
     MAX_OFFSET,
     Borough,
     Review,
@@ -145,9 +148,14 @@ class ListingSerializer(serializers.ModelSerializer):
     quietly ignored.
     """
 
-    name = serializers.CharField(max_length=120)
-    address = serializers.CharField(max_length=200, required=False, allow_null=True)
-    opening_hours = serializers.CharField(max_length=300, required=False, allow_null=True)
+    # Bounded here rather than on the model, unlike description; see
+    # MAX_LISTING_NAME. neighborhood needs no bound: validate() only accepts
+    # a name some imported spot in the borough already has.
+    name = serializers.CharField(max_length=MAX_LISTING_NAME)
+    address = serializers.CharField(max_length=MAX_LISTING_ADDRESS, required=False, allow_null=True)
+    opening_hours = serializers.CharField(
+        max_length=MAX_LISTING_OPENING_HOURS, required=False, allow_null=True
+    )
     borough = BoroughField()
     category = serializers.ChoiceField(
         choices=LISTING_CATEGORIES,

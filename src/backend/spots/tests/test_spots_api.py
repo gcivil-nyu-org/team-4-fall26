@@ -93,7 +93,8 @@ RECORDS: list[dict[str, Any]] = [
 #: What the API publishes, which is one field more than ``data/spots.json``
 #: stores: `no_purchase_needed` is derived from the category rather than held in
 #: a column, so the snapshot keeps what the city supplied and the contract says
-#: what follows from it.
+#: what follows from it. The last three are written only by a listing's owner,
+#: so the snapshot has no value for them either.
 CONTRACT_FIELDS = {
     "id",
     "name",
@@ -116,6 +117,9 @@ CONTRACT_FIELDS = {
     "indoor_seating",
     "venue_wifi",
     "opening_hours",
+    "description",
+    "time_limit_minutes",
+    "availability",
 }
 
 
@@ -247,12 +251,26 @@ class TestFilters:
 class TestValidation:
     @pytest.mark.parametrize(
         "query",
-        ["limit=0", "limit=101", "limit=abc", "offset=-1", "name=", "borough=Yonkers"],
+        [
+            "limit=0",
+            "limit=101",
+            "limit=abc",
+            "offset=-1",
+            "offset=100001",
+            "offset=99999999999999999999",
+            "name=",
+            "borough=Yonkers",
+        ],
     )
     def test_a_bad_parameter_is_422(self, client: Any, spots: list[StudySpot], query: str) -> None:
         response = client.get(f"/spots?{query}")
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "validation_error"
+
+    def test_the_largest_offset_is_an_empty_page(self, client: Any, spots: list[StudySpot]) -> None:
+        response = client.get("/spots?offset=100000")
+        assert response.status_code == 200
+        assert response.json()["items"] == []
 
     def test_an_unknown_parameter_is_rejected(self, client: Any, spots: list[StudySpot]) -> None:
         # A misspelled filter that was ignored would return a plausible page of

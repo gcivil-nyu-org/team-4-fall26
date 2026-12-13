@@ -24,6 +24,7 @@ from .models import Account, AccountType, StudentProfile
 from .serializers import (
     AccountSerializer,
     CompleteSignUpSerializer,
+    StudentDirectoryPagination,
     StudentProfileSerializer,
     public_student_profile,
     username_problem,
@@ -40,7 +41,7 @@ def require_student(request: Request) -> Account:
 def spot_summary(spot_id: str) -> dict[str, str] | None:
     from spots.models import StudySpot
 
-    spot = StudySpot.objects.filter(pk=spot_id).first()
+    spot = StudySpot.objects.public().filter(pk=spot_id).first()
     return {"id": spot.pk, "name": spot.name} if spot else None
 
 
@@ -48,6 +49,8 @@ def profile_payload(profile: StudentProfile) -> dict[str, Any]:
     data = public_student_profile(profile)
     if data.get("study_spot_id"):
         data["study_spot"] = spot_summary(data["study_spot_id"])
+        if data["study_spot"] is None:
+            data.pop("study_spot_id")
     return data
 
 
@@ -58,13 +61,13 @@ class StudentProfileView(APIView):
     def get(self, request: Request) -> Response:
         account = require_student(request)
         profile, _ = StudentProfile.objects.get_or_create(account=account)
+        summary = spot_summary(profile.study_spot_id) if profile.study_spot_id else None
         return Response(
             {
                 **StudentProfileSerializer(profile).data,
                 "username": account.username,
-                "study_spot": spot_summary(profile.study_spot_id)
-                if profile.study_spot_id
-                else None,
+                "study_spot_id": profile.study_spot_id if summary else "",
+                "study_spot": summary,
             }
         )
 
@@ -77,16 +80,16 @@ class StudentProfileView(APIView):
         if spot_id:
             from spots.models import StudySpot
 
-            if not StudySpot.objects.filter(pk=spot_id).exists():
+            if not StudySpot.objects.public().filter(pk=spot_id).exists():
                 raise ValidationError({"study_spot_id": "Choose a study spot from StudySpot."})
         profile = serializer.save()
+        summary = spot_summary(profile.study_spot_id) if profile.study_spot_id else None
         return Response(
             {
                 **StudentProfileSerializer(profile).data,
                 "username": account.username,
-                "study_spot": spot_summary(profile.study_spot_id)
-                if profile.study_spot_id
-                else None,
+                "study_spot_id": profile.study_spot_id if summary else "",
+                "study_spot": summary,
             }
         )
 
@@ -112,18 +115,15 @@ class StudentDirectoryView(APIView):
         require_student(request)
         from spots.models import StudySpot
 
+        parsed = StudentDirectoryPagination(data=request.query_params)
+        parsed.is_valid(raise_exception=True)
+        offset = parsed.validated_data["offset"]
         query = request.query_params.get("q", "").strip()
         course = request.query_params.get("course", "").strip()
         topic = request.query_params.get("topic", "").strip()
         spot_id = request.query_params.get("spot", "").strip()
         if len(spot_id) > 255:
             raise ValidationError({"spot": "Study spot identifier must be at most 255 characters."})
-        try:
-            offset = int(request.query_params.get("offset", "0"))
-        except ValueError as error:
-            raise ValidationError({"offset": "Offset must be a non-negative integer."}) from error
-        if offset < 0:
-            raise ValidationError({"offset": "Offset must be a non-negative integer."})
         if max(map(len, (query, course, topic))) > 100:
             raise ValidationError("Search terms must be at most 100 characters.")
         profiles = (
@@ -141,7 +141,9 @@ class StudentDirectoryView(APIView):
             profiles = profiles.filter(shared_list_contains("topics", topic))
         if spot_id:
             profiles = profiles.filter(
-                visible_fields__contains=["study_spot_id"], study_spot_id=spot_id
+                visible_fields__contains=["study_spot_id"],
+                study_spot_id=spot_id,
+                study_spot_id__in=StudySpot.objects.public().values("pk"),
             )
         if query:
             profiles = profiles.filter(
@@ -171,7 +173,9 @@ class StudentDirectoryView(APIView):
             profiles = profiles.filter(visible_fields__contains=["study_spot_id"])
             spots = {
                 spot.pk: spot
-                for spot in StudySpot.objects.filter(pk__in=[p.study_spot_id for p in profiles])
+                for spot in StudySpot.objects.public().filter(
+                    pk__in=[p.study_spot_id for p in profiles]
+                )
             }
             found = []
             from math import asin, cos, radians, sin, sqrt

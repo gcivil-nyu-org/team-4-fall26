@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.contrib.auth import SESSION_KEY, get_user_model
 from django.contrib.auth.hashers import check_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -20,6 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import Auth0Authentication
+from spots.serializers import offset_field
 
 from . import services
 from .guest_names import guest_name
@@ -48,18 +49,36 @@ class CommunitySessionAuthentication(SessionAuthentication):
         return "Session"
 
 
+class ActiveCommunitySessionAuthentication(CommunitySessionAuthentication):
+    def authenticate(self, request: Request):
+        user = request._request.user
+        if getattr(user, "is_authenticated", False):
+            if not user.is_active:
+                raise PermissionDenied("This account is suspended.")
+        else:
+            session_user_id = request.session.get(SESSION_KEY)
+            if (
+                session_user_id is not None
+                and get_user_model().objects.filter(pk=session_user_id, is_active=False).exists()
+            ):
+                raise PermissionDenied("This account is suspended.")
+        return super().authenticate(request)
+
+
 class CommunityView(APIView):
-    authentication_classes = [Auth0Authentication, CommunitySessionAuthentication]
+    authentication_classes = [Auth0Authentication, ActiveCommunitySessionAuthentication]
 
     def check_permissions(self, request: Request) -> None:
         super().check_permissions(request)
-        if not settings.CHAT_GUEST_ACCESS:
+        if not settings.CHAT_GUEST_ACCESS or getattr(request.user, "is_authenticated", False):
             actor(request)
 
 
 def actor(request: Request):
-    if not request.user or not request.user.is_authenticated or not request.user.is_active:
+    if not request.user or not request.user.is_authenticated:
         raise NotAuthenticated("Sign in with an active account to continue.")
+    if not request.user.is_active:
+        raise PermissionDenied("This account is suspended.")
     return request.user
 
 
@@ -138,7 +157,7 @@ def summary(community: Community, user: object, role: str | None = None) -> dict
 def page(request: Request) -> tuple[int, int]:
     class Page(serializers.Serializer):
         limit = serializers.IntegerField(default=20, min_value=1, max_value=50)
-        offset = serializers.IntegerField(default=0, min_value=0)
+        offset = offset_field()
 
     parsed = Page(data=request.query_params)
     parsed.is_valid(raise_exception=True)
@@ -146,7 +165,7 @@ def page(request: Request) -> tuple[int, int]:
 
 
 class CommunityAccess(APIView):
-    authentication_classes = [Auth0Authentication, CommunitySessionAuthentication]
+    authentication_classes = [Auth0Authentication, ActiveCommunitySessionAuthentication]
 
     def get(self, request: Request) -> Response:
         # First-time invite recipients need a CSRF cookie before redeeming.
@@ -160,9 +179,19 @@ class CommunityList(CommunityView):
             actor(request)
         get_token(request._request)
         limit, offset = page(request)
-        query = request.query_params.get("q", "").strip()
-        if len(query) > 100:
-            raise serializers.ValidationError({"q": "Search must be at most 100 characters."})
+
+        class Search(serializers.Serializer):
+            # A CharField also rejects NUL, which Postgres cannot compare.
+            q = serializers.CharField(
+                default="",
+                allow_blank=True,
+                max_length=100,
+                error_messages={"max_length": "Search must be at most 100 characters."},
+            )
+
+        parsed_search = Search(data=request.query_params)
+        parsed_search.is_valid(raise_exception=True)
+        query = parsed_search.validated_data["q"]
         mine = request.query_params.get("mine")
         if mine not in {None, "true", "false"}:
             raise serializers.ValidationError({"mine": "Use true or false."})

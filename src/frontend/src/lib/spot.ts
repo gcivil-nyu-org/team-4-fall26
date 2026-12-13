@@ -6,7 +6,27 @@
  * to repeat it -- two copies that would drift the first time either changed.
  */
 
-import type { StudySpot } from './contract';
+import type { SeatAvailability, StudySpot } from './contract';
+
+/** How each seating answer an owner can give is worded, in the form and on the page. */
+export const AVAILABILITY_LABELS: Record<SeatAvailability, string> = {
+	plenty: 'Plenty of seats',
+	limited: 'Limited seats',
+	full: 'Usually full'
+};
+
+/**
+ * A listing's stay limit, as in "Up to 2 hours" or "Up to 90 minutes": whole
+ * hours when it is whole hours, and otherwise the minutes the owner gave
+ * rather than a rounding of them.
+ */
+export function timeLimitText(minutes: number): string {
+	if (minutes % 60 === 0) {
+		const hours = minutes / 60;
+		return `Up to ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+	}
+	return `Up to ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+}
 
 export function spotPath(id: string): string {
 	return id.startsWith('listing:') ? `/spots/listing?id=${encodeURIComponent(id)}` : `/spots/${id}`;

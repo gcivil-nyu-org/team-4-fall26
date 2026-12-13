@@ -140,7 +140,26 @@ export type StudySpot = {
 	 * library: no city source publishes a schedule.
 	 */
 	opening_hours: string | null;
+	// The next three are written only by a listing's owner and are `null` when
+	// the owner has not said.
+	//
+	// Optional as well as nullable: the API serves them on every spot, but the
+	// committed snapshot that prerenders imported spots' pages predates them and
+	// leaves them out. Test with `!= null`, which covers both.
+
+	/** The owner's own description, 1 to 2,000 characters. */
+	description?: string | null;
+	/**
+	 * How long a visitor may stay, in whole minutes from 1 to 1,440. `null`
+	 * means no limit *or* not said; the API deliberately does not tell them apart.
+	 */
+	time_limit_minutes?: number | null;
+	/** How much seating is usually free, as the owner describes it: not a live count. */
+	availability?: SeatAvailability | null;
 };
+
+/** How much seating a listing's owner says is usually free. */
+export type SeatAvailability = 'plenty' | 'limited' | 'full';
 
 /** One value a filter can take, with how many spots carry it. */
 export type Facet = {
@@ -261,6 +280,7 @@ export type Review = {
 	reply: ReviewReply | null;
 	created_at: string;
 	updated_at: string;
+	hidden_at: string | null;
 } & ReviewDraft;
 
 export type ReviewDraft = {
@@ -293,6 +313,9 @@ export type ListingDraft = {
 	indoor_seating: boolean | null;
 	venue_wifi: boolean | null;
 	opening_hours: string | null;
+	description: string | null;
+	time_limit_minutes: number | null;
+	availability: SeatAvailability | null;
 };
 
 /**

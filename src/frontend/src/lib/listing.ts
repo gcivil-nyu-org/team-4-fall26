@@ -11,6 +11,7 @@ import {
 	type ErrorDetail,
 	type ListingChanges,
 	type ListingDraft,
+	type SeatAvailability,
 	type StudySpot
 } from './contract';
 
@@ -96,6 +97,11 @@ export type ListingFields = {
 	indoor_seating: Answer;
 	venue_wifi: Answer;
 	opening_hours: string;
+	description: string;
+	/** As typed, so the form can say what is wrong with something unreadable. */
+	time_limit_minutes: string;
+	/** `unknown` is "Not sure", sent as `null`. */
+	availability: SeatAvailability | 'unknown';
 };
 
 /** The controls a problem can be shown beside. */
@@ -112,8 +118,20 @@ export const EMPTY_LISTING: ListingFields = {
 	no_purchase_needed: false,
 	indoor_seating: 'unknown',
 	venue_wifi: 'unknown',
-	opening_hours: ''
+	opening_hours: '',
+	description: '',
+	time_limit_minutes: '',
+	availability: 'unknown'
 };
+
+/** The API's bounds on the owner-only fields; it refuses anything outside them. */
+export const MAX_DESCRIPTION_LENGTH = 2000;
+export const MIN_TIME_LIMIT_MINUTES = 1;
+export const MAX_TIME_LIMIT_MINUTES = 24 * 60;
+
+export const DESCRIPTION_PROBLEM = 'Keep the description to 2,000 characters or fewer.';
+export const TIME_LIMIT_PROBLEM =
+	'Enter the time limit as whole minutes from 1 to 1,440, or leave it blank for no limit.';
 
 export const COORDINATE_PROBLEMS = {
 	empty: 'Enter the coordinates, or use your current location.',
@@ -145,8 +163,19 @@ export function toDraft(fields: ListingFields, existing?: Coordinates): Checked 
 			? { kind: 'outside' }
 			: read;
 	if (coordinates.kind !== 'found') problems.coordinates = COORDINATE_PROBLEMS[coordinates.kind];
+	const description = optional(fields.description);
+	if (description !== null && characters(description) > MAX_DESCRIPTION_LENGTH)
+		problems.description = DESCRIPTION_PROBLEM;
+	const timeLimit = readTimeLimit(fields.time_limit_minutes);
+	if (timeLimit.kind === 'invalid') problems.time_limit_minutes = TIME_LIMIT_PROBLEM;
 
-	if (name === '' || fields.borough === '' || coordinates.kind !== 'found')
+	if (
+		name === '' ||
+		fields.borough === '' ||
+		coordinates.kind !== 'found' ||
+		problems.description !== undefined ||
+		timeLimit.kind === 'invalid'
+	)
 		return { kind: 'invalid', problems };
 
 	return {
@@ -162,9 +191,33 @@ export function toDraft(fields: ListingFields, existing?: Coordinates): Checked 
 			no_purchase_needed: fields.no_purchase_needed,
 			indoor_seating: answered(fields.indoor_seating),
 			venue_wifi: answered(fields.venue_wifi),
-			opening_hours: optional(fields.opening_hours)
+			opening_hours: optional(fields.opening_hours),
+			description,
+			time_limit_minutes: timeLimit.value,
+			availability: fields.availability === 'unknown' ? null : fields.availability
 		}
 	};
+}
+
+/**
+ * Characters as the API counts them: code points, so an emoji is one rather
+ * than the two UTF-16 units `String.length` would make it.
+ */
+function characters(text: string): number {
+	return [...text].length;
+}
+
+/** Blank is no limit (`null`); anything else must be whole minutes in range. */
+function readTimeLimit(
+	text: string
+): { kind: 'valid'; value: number | null } | { kind: 'invalid' } {
+	const trimmed = text.trim();
+	if (trimmed === '') return { kind: 'valid', value: null };
+	if (!/^\d+$/.test(trimmed)) return { kind: 'invalid' };
+	const minutes = Number(trimmed);
+	return minutes >= MIN_TIME_LIMIT_MINUTES && minutes <= MAX_TIME_LIMIT_MINUTES
+		? { kind: 'valid', value: minutes }
+		: { kind: 'invalid' };
 }
 
 /** Trimmed text, or `null` for nothing: the API refuses `""`. */
@@ -200,7 +253,10 @@ export function fieldsFrom(spot: StudySpot): ListingFields {
 		no_purchase_needed: spot.no_purchase_needed,
 		indoor_seating: answerOf(spot.indoor_seating),
 		venue_wifi: answerOf(spot.venue_wifi),
-		opening_hours: spot.opening_hours ?? ''
+		opening_hours: spot.opening_hours ?? '',
+		description: spot.description ?? '',
+		time_limit_minutes: spot.time_limit_minutes == null ? '' : String(spot.time_limit_minutes),
+		availability: spot.availability ?? 'unknown'
 	};
 }
 
@@ -213,7 +269,10 @@ const COMPARED = [
 	'no_purchase_needed',
 	'indoor_seating',
 	'venue_wifi',
-	'opening_hours'
+	'opening_hours',
+	'description',
+	'time_limit_minutes',
+	'availability'
 ] as const satisfies readonly (keyof ListingChanges)[];
 
 function put<K extends keyof ListingChanges>(
@@ -244,7 +303,10 @@ export function listingChanges(spot: StudySpot, draft: ListingDraft): ListingCha
 		no_purchase_needed: shown.no_purchase_needed,
 		indoor_seating: answered(shown.indoor_seating),
 		venue_wifi: answered(shown.venue_wifi),
-		opening_hours: optional(shown.opening_hours)
+		opening_hours: optional(shown.opening_hours),
+		description: optional(shown.description),
+		time_limit_minutes: spot.time_limit_minutes ?? null,
+		availability: spot.availability ?? null
 	};
 	const changes: ListingChanges = {};
 	for (const key of COMPARED) if (draft[key] !== before[key]) put(changes, key, draft[key]);
@@ -266,7 +328,10 @@ const CONTROL_FOR: Partial<Record<string, ListingField>> = {
 	no_purchase_needed: 'no_purchase_needed',
 	indoor_seating: 'indoor_seating',
 	venue_wifi: 'venue_wifi',
-	opening_hours: 'opening_hours'
+	opening_hours: 'opening_hours',
+	description: 'description',
+	time_limit_minutes: 'time_limit_minutes',
+	availability: 'availability'
 };
 
 /**

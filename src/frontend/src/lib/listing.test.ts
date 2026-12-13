@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { StudySpot } from './contract';
 import {
 	COORDINATE_PROBLEMS,
+	DESCRIPTION_PROBLEM,
 	EMPTY_LISTING,
+	TIME_LIMIT_PROBLEM,
 	fieldsFrom,
 	formatCoordinates,
 	listingChanges,
@@ -83,8 +85,54 @@ describe('toDraft', () => {
 				no_purchase_needed: false,
 				indoor_seating: null,
 				venue_wifi: null,
-				opening_hours: null
+				opening_hours: null,
+				description: null,
+				time_limit_minutes: null,
+				availability: null
 			}
+		});
+	});
+
+	it('sends the description, time limit and seating the owner gave', () => {
+		const checked = toDraft({
+			...FILLED,
+			description: '  Long tables by the window.\nA quiet back room. ',
+			time_limit_minutes: ' 120 ',
+			availability: 'limited'
+		});
+
+		expect(checked.kind === 'valid' && checked.draft).toMatchObject({
+			description: 'Long tables by the window.\nA quiet back room.',
+			time_limit_minutes: 120,
+			availability: 'limited'
+		});
+	});
+
+	it.each(['1', '1440'])('accepts a time limit of %s minutes', (minutes) => {
+		const checked = toDraft({ ...FILLED, time_limit_minutes: minutes });
+
+		expect(checked.kind === 'valid' && checked.draft.time_limit_minutes).toBe(Number(minutes));
+	});
+
+	it.each(['0', '1441', '1.5', '-5', 'abc', '90 min'])(
+		'refuses a time limit of %j beside its control',
+		(minutes) => {
+			expect(toDraft({ ...FILLED, time_limit_minutes: minutes })).toEqual({
+				kind: 'invalid',
+				problems: { time_limit_minutes: TIME_LIMIT_PROBLEM }
+			});
+		}
+	);
+
+	it('accepts a description of 2,000 characters, counting an emoji as one', () => {
+		for (const description of ['a'.repeat(2000), '☕'.repeat(2000), '😀'.repeat(2000)])
+			expect(toDraft({ ...FILLED, description }).kind).toBe('valid');
+	});
+
+	it('refuses a description longer than 2,000 characters', () => {
+		expect(toDraft({ ...FILLED, description: 'a'.repeat(2001) })).toEqual({
+			kind: 'invalid',
+			problems: { description: DESCRIPTION_PROBLEM }
 		});
 	});
 
@@ -131,11 +179,20 @@ describe('problemsFrom', () => {
 				{ field: 'body.name', message: 'Too long.', type: 'max_length' },
 				{ field: 'body.latitude', message: 'Too far north.', type: 'max_value' },
 				{ field: 'body.longitude', message: 'Too far east.', type: 'max_value' },
+				{ field: 'body.description', message: 'Too long.', type: 'max_length' },
+				{ field: 'body.time_limit_minutes', message: 'Too long a stay.', type: 'max_value' },
+				{ field: 'body.availability', message: 'Not a choice.', type: 'invalid_choice' },
 				{ field: 'body.owner', message: 'This field cannot be set on a listing.', type: null },
 				{ field: null, message: 'Something else.', type: null }
 			])
 		).toEqual({
-			fields: { name: 'Too long.', coordinates: 'Too far north.' },
+			fields: {
+				name: 'Too long.',
+				coordinates: 'Too far north.',
+				description: 'Too long.',
+				time_limit_minutes: 'Too long a stay.',
+				availability: 'Not a choice.'
+			},
 			general: ['This field cannot be set on a listing.', 'Something else.']
 		});
 	});
@@ -163,7 +220,10 @@ const LISTING: StudySpot = {
 	outdoor_seating: false,
 	indoor_seating: false,
 	venue_wifi: null,
-	opening_hours: 'Mo-Fr 08:00-18:00'
+	opening_hours: 'Mo-Fr 08:00-18:00',
+	description: 'Long tables by the window.',
+	time_limit_minutes: 120,
+	availability: 'limited'
 };
 
 /** The draft the edit form would send after `change` to its controls. */
@@ -184,7 +244,24 @@ describe('fieldsFrom', () => {
 			no_purchase_needed: true,
 			indoor_seating: 'no',
 			venue_wifi: 'unknown',
-			opening_hours: 'Mo-Fr 08:00-18:00'
+			opening_hours: 'Mo-Fr 08:00-18:00',
+			description: 'Long tables by the window.',
+			time_limit_minutes: '120',
+			availability: 'limited'
+		});
+	});
+
+	it.each([
+		['null', { ...LISTING, description: null, time_limit_minutes: null, availability: null }],
+		[
+			'absent',
+			{ ...LISTING, description: undefined, time_limit_minutes: undefined, availability: undefined }
+		]
+	])('shows owner-only fields that are %s as blank and not sure', (_, spot: StudySpot) => {
+		expect(fieldsFrom(spot)).toMatchObject({
+			description: '',
+			time_limit_minutes: '',
+			availability: 'unknown'
 		});
 	});
 });
@@ -206,6 +283,28 @@ describe('listingChanges', () => {
 
 	it('sends null for cleared text', () => {
 		expect(listingChanges(LISTING, edited(LISTING, { address: '  ' }))).toEqual({ address: null });
+	});
+
+	it('sends only the owner-only field that changed', () => {
+		expect(listingChanges(LISTING, edited(LISTING, { time_limit_minutes: '90' }))).toEqual({
+			time_limit_minutes: 90
+		});
+		expect(listingChanges(LISTING, edited(LISTING, { availability: 'full' }))).toEqual({
+			availability: 'full'
+		});
+	});
+
+	it('treats the same time limit retyped differently as no change', () => {
+		expect(listingChanges(LISTING, edited(LISTING, { time_limit_minutes: ' 0120 ' }))).toEqual({});
+	});
+
+	it('sends null for each cleared owner-only field', () => {
+		expect(
+			listingChanges(
+				LISTING,
+				edited(LISTING, { description: ' ', time_limit_minutes: '', availability: 'unknown' })
+			)
+		).toEqual({ description: null, time_limit_minutes: null, availability: null });
 	});
 
 	it('sends latitude and longitude together when either changes', () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { BOROUGHS, type ListingDraft } from './contract';
+	import { BOROUGHS, type ListingDraft, type SeatAvailability } from './contract';
 	import {
 		EMPTY_LISTING,
 		PRECISE_LOCATE_OPTIONS,
@@ -16,6 +16,7 @@
 	} from './listing';
 	import { untrack } from 'svelte';
 	import { locate, type Located } from './near';
+	import { AVAILABILITY_LABELS } from './spot';
 
 	type Props = {
 		/** Sends the draft; the form shows whatever problems come back. */
@@ -65,6 +66,12 @@
 	const ANSWERS: { value: Answer; label: string }[] = [
 		{ value: 'yes', label: 'Yes' },
 		{ value: 'no', label: 'No' },
+		{ value: 'unknown', label: 'Not sure' }
+	];
+	const AVAILABILITIES: { value: SeatAvailability | 'unknown'; label: string }[] = [
+		...(Object.entries(AVAILABILITY_LABELS) as [SeatAvailability, string][]).map(
+			([value, label]) => ({ value, label })
+		),
 		{ value: 'unknown', label: 'Not sure' }
 	];
 	const QUESTIONS = [
@@ -146,7 +153,7 @@
 		</label>
 		{@render problem('name')}
 
-		<p class="fixed">Category: Cafe</p>
+		<p class="category">Category: Cafe</p>
 
 		<label>
 			<span>Address <small>(optional)</small></span>
@@ -239,6 +246,48 @@
 		</label>
 		{@render problem('opening_hours')}
 
+		<label>
+			<span>Description <small>(optional)</small></span>
+			<textarea
+				bind:value={fields.description}
+				rows="4"
+				aria-invalid={problems.description ? 'true' : undefined}
+				aria-describedby={problems.description ? `${id}-description-problem` : undefined}
+			></textarea>
+		</label>
+		{@render problem('description')}
+
+		<label>
+			<span>Time limit in minutes <small>(optional)</small></span>
+			<input
+				bind:value={fields.time_limit_minutes}
+				inputmode="numeric"
+				placeholder="120"
+				aria-invalid={problems.time_limit_minutes ? 'true' : undefined}
+				aria-describedby="{id}-time_limit_minutes-hint{problems.time_limit_minutes
+					? ` ${id}-time_limit_minutes-problem`
+					: ''}"
+			/>
+		</label>
+		<p class="hint" id="{id}-time_limit_minutes-hint">
+			How long a visitor may stay. Leave it blank for no limit.
+		</p>
+		{@render problem('time_limit_minutes')}
+
+		<fieldset
+			class="answers"
+			aria-describedby={problems.availability ? `${id}-availability-problem` : undefined}
+		>
+			<legend>Seating availability</legend>
+			{#each AVAILABILITIES as availability (availability.value)}
+				<label class="check">
+					<input type="radio" value={availability.value} bind:group={fields.availability} />
+					<span>{availability.label}</span>
+				</label>
+			{/each}
+		</fieldset>
+		{@render problem('availability')}
+
 		<div class="actions">
 			<button type="submit" class="primary">{submitting ? wording.busy : wording.submit}</button>
 			<button type="button" onclick={onCancel}>Cancel</button>
@@ -277,14 +326,15 @@
 	}
 	small,
 	.hint,
-	.fixed,
+	.category,
 	.notice {
 		color: var(--color-muted);
 		font-size: 0.8125rem;
 		font-weight: 400;
 	}
 	input:not([type='checkbox'], [type='radio']),
-	select {
+	select,
+	textarea {
 		min-height: 44px;
 		width: 100%;
 		min-width: 0;
@@ -294,6 +344,10 @@
 		background: #fff;
 		font: inherit;
 		font-weight: 400;
+	}
+	textarea {
+		padding-block: 10px;
+		resize: vertical;
 	}
 	[aria-invalid='true'] {
 		border-color: var(--color-brand-hover);

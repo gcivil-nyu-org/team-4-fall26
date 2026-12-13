@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDistance } from './spot';
+import { formatDistance, timeLimitText } from './spot';
 
 describe('formatDistance', () => {
 	it.each([
@@ -24,5 +24,17 @@ describe('formatDistance', () => {
 		[23_480, '23 km']
 	])('switches to km once %i m rounds to a kilometre: %s', (metres, expected) => {
 		expect(formatDistance(metres)).toBe(expected);
+	});
+});
+
+describe('timeLimitText', () => {
+	it.each([
+		[60, 'Up to 1 hour'],
+		[120, 'Up to 2 hours'],
+		[1440, 'Up to 24 hours'],
+		[90, 'Up to 90 minutes'],
+		[1, 'Up to 1 minute']
+	])('words %i minutes as %j', (minutes, text) => {
+		expect(timeLimitText(minutes)).toBe(text);
 	});
 });

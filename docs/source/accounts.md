@@ -6,7 +6,7 @@ Sign-up starts on StudySpot's own page, `/signup`. It asks whether the account i
 
 StudySpot keeps an `Account` row per person, recording whether they are a student or a business owner.
 
-Accounts are switched off by default. Communities and chat remain open to browser-session guests (see [Communities](communities.md)). Set `STUDYSPOT_ACCOUNTS=true` alongside the Auth0 settings to turn sign-in on. While it is off, or with no Auth0 settings, `GET /auth/config` reports `{"enabled": false}` and bearer tokens are refused with a `401`. The header hides login and Favourites navigation, Save and Unsave controls are hidden, and public search and spot details remain available.
+Accounts are switched off by default. Communities and chat remain open to browser-session guests (see [Communities](communities.md)). Set `STUDYSPOT_ACCOUNTS=true` alongside the Auth0 settings to turn sign-in on. While it is off, or with no Auth0 settings, `GET /auth/config` reports `{"enabled": false}` and bearer tokens are refused with a `401`. The header hides Favourites, People and Messages; its Log in and Sign up links stay, and lead to pages that say accounts are off. Save and Unsave controls are hidden, and public search and spot details remain available.
 
 ## How it fits together
 
@@ -32,6 +32,22 @@ The first `GET /account` after a sign-up creates the account. Its `account_type`
 - **Business:** needs a verified email and a business name.
 
 The choice is made once.
+
+## Verify or suspend an account
+
+Open **Accounts** in Django admin to inspect an account's email, verification flag, and account type.
+Auth0 verifies ownership of the email. StudySpot checks the allowed university domains when the
+student completes signup. Staff cannot set the verification flag or change an account's type in
+admin.
+
+To suspend an account, select it and run **Suspend selected accounts**. To restore access, run
+**Reactivate selected accounts**. Grant moderators `accounts.view_account` to open the list and
+`accounts.change_account_activity` to run these actions. The actions do not affect staff or
+superuser accounts.
+
+Suspension blocks subsequent account requests, including requests with a bearer token issued
+before suspension. It does not remove existing posts, reviews, messages, or listings. Use the
+[moderation queue](board.md#reports-and-staff-access) to act on content separately.
 
 ## Student favourites
 
@@ -216,5 +232,8 @@ students by default; a student can opt out of discovery. Directory filters inclu
 topic, selected study spot, and nearby profile study spots using a one-time browser location. The
 People tab links to public student profiles and starts direct conversations through the existing
 community DM service. Public profile responses never include email or Auth0 identifiers.
+
+The authenticated `/people` directory accepts `offset` values from 0 through 100000. Larger
+values return `422 validation_error`.
 
 Each will add fields to `Account` or a model beside it. Logging in will not change.

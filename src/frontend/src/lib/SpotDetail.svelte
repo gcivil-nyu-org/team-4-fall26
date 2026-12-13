@@ -7,7 +7,7 @@
 	import SiteHeader from '$lib/SiteHeader.svelte';
 	import { showsCampus } from '$lib/campus';
 	import { mapsUrl } from '$lib/maps';
-	import { place, readableCategory, spotPath } from '$lib/spot';
+	import { AVAILABILITY_LABELS, place, readableCategory, spotPath, timeLimitText } from '$lib/spot';
 	import { orderByTrunk, routeColour, routeTextColour, STEP_FREE, walkMinutes } from '$lib/subway';
 	import type { Nearby } from '$lib/server/snapshot';
 
@@ -131,6 +131,29 @@
 					<dd>
 						<span class="hours">{spot.opening_hours}</span>
 						<span class="note">— as recorded by OpenStreetMap contributors</span>
+					</dd>
+				{/if}
+
+				<!--
+					Written by a listing's owner. Each row is left out when there is
+					no value: `!= null` rather than `!== null`, because the snapshot
+					behind imported spots' pages predates these fields and omits them.
+				-->
+				{#if spot.description != null}
+					<dt>About</dt>
+					<dd class="description">{spot.description}</dd>
+				{/if}
+
+				{#if spot.time_limit_minutes != null}
+					<dt>Time limit</dt>
+					<dd>{timeLimitText(spot.time_limit_minutes)}</dd>
+				{/if}
+
+				{#if spot.availability != null}
+					<dt>Seating</dt>
+					<dd>
+						{AVAILABILITY_LABELS[spot.availability]}
+						<span class="note">— as the owner describes it, not a live count</span>
 					</dd>
 				{/if}
 
@@ -363,6 +386,9 @@
 		tabular figures line the times up under each other when a café has a
 		different schedule every day.
 	*/
+	.description {
+		white-space: pre-line;
+	}
 	.hours {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-size: 14px;

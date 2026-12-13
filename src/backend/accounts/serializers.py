@@ -8,6 +8,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from spots.serializers import offset_field
+
 from .models import Account, AccountType, StudentProfile, username_validator
 
 
@@ -185,3 +187,22 @@ def username_problem(username: str, exclude: Account | None = None) -> tuple[str
     if taken.exists():
         return "username_taken", "That username is taken."
     return None
+
+
+class StudentDirectoryPagination(serializers.Serializer):
+    offset = offset_field()
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        if "offset" in data:
+            try:
+                offset = int(data["offset"])
+            except (TypeError, ValueError) as error:
+                raise serializers.ValidationError(
+                    {"offset": "Offset must be a non-negative integer."}
+                ) from error
+            if offset < 0:
+                raise serializers.ValidationError(
+                    {"offset": "Offset must be a non-negative integer."}
+                )
+            data = {"offset": offset}
+        return super().to_internal_value(data)

@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from rest_framework.test import APIClient
 
 from accounts.models import Account, AccountType
@@ -57,7 +58,7 @@ def listing(owner: Account) -> StudySpot:
 
 
 class TestCreating:
-    def test_a_business_creates_a_public_listing(self, owner: Account) -> None:
+    def test_a_business_creates_a_pending_listing(self, owner: Account) -> None:
         response = client_for(owner).post("/listings", LISTING, format="json")
 
         assert response.status_code == 201
@@ -65,8 +66,8 @@ class TestCreating:
         assert body["id"].startswith("listing:")
         assert body["borough"] == "Manhattan"
         assert StudySpot.objects.get(pk=body["id"]).owner == owner
-        # Readable by anyone through the public route, in the public shape.
-        assert APIClient().get(f"/spots/{body['id']}").json() == body
+        assert body["listing_status"] == "pending"
+        assert APIClient().get(f"/spots/{body['id']}").status_code == 404
 
     def test_a_student_cannot(self) -> None:
         student = account("auth0|student", AccountType.STUDENT)
@@ -83,6 +84,7 @@ class TestCreating:
         "change",
         [
             {"id": "facdb:bobst"},
+            {"listing_status": "approved"},
             {"subway_station": "Bleecker St"},
             {"latitude": 91},
             {"latitude": 51.5074, "longitude": -0.1278},
@@ -154,25 +156,148 @@ class TestOwnership:
         assert StudySpot.objects.filter(pk=imported.pk).exists()
 
 
-def test_listing_does_not_move_neighborhood_centre(owner):
-    location = {**LISTING, "neighborhood": "Greenwich Village"}
-    StudySpot.objects.create(
-        id="fixture:neighborhood-centre",
-        name="Local library",
-        category="public_library",
+DETAILS: dict[str, Any] = {
+    "description": "Long tables by the window and a quiet back room.",
+    "time_limit_minutes": 120,
+    "availability": "limited",
+}
+
+
+def imported_spot(**fields: Any) -> StudySpot:
+    return StudySpot.objects.create(
+        id="facdb:bobst",
+        name="Bobst Library",
+        category="academic_library",
         borough="Manhattan",
-        neighborhood=location["neighborhood"],
-        latitude=location["latitude"],
-        longitude=location["longitude"],
+        latitude=40.7295,
+        longitude=-73.9973,
+        **fields,
     )
+
+
+class TestDescriptionTimeLimitAndAvailability:
+    def test_created_with_them(self, owner: Account) -> None:
+        response = client_for(owner).post("/listings", {**LISTING, **DETAILS}, format="json")
+
+        assert response.status_code == 201
+        body = response.json()
+        assert {name: body[name] for name in DETAILS} == DETAILS
+        spot = StudySpot.objects.get(pk=body["id"])
+        assert {name: getattr(spot, name) for name in DETAILS} == DETAILS
+
+    def test_absent_means_null(self, owner: Account, listing: StudySpot) -> None:
+        item = client_for(owner).get("/listings").json()["items"][0]
+
+        assert {name: item[name] for name in DETAILS} == dict.fromkeys(DETAILS)
+
+    def test_a_patch_changes_only_what_it_names(self, owner: Account, listing: StudySpot) -> None:
+        client = client_for(owner)
+        client.patch(f"/listings/{listing.pk}", DETAILS, format="json")
+
+        response = client.patch(f"/listings/{listing.pk}", {"availability": "full"}, format="json")
+
+        assert response.status_code == 200
+        listing.refresh_from_db()
+        assert listing.availability == "full"
+        assert listing.description == DETAILS["description"]
+        assert listing.time_limit_minutes == DETAILS["time_limit_minutes"]
+
+    def test_a_patch_clears_them_with_null(self, owner: Account, listing: StudySpot) -> None:
+        client = client_for(owner)
+        client.patch(f"/listings/{listing.pk}", DETAILS, format="json")
+
+        response = client.patch(f"/listings/{listing.pk}", dict.fromkeys(DETAILS), format="json")
+
+        assert response.status_code == 200
+        listing.refresh_from_db()
+        assert (listing.description, listing.time_limit_minutes, listing.availability) == (
+            None,
+            None,
+            None,
+        )
+
+    @pytest.mark.parametrize("minutes", [1, 1440])
+    def test_accepts_the_time_limit_bounds(self, owner: Account, minutes: int) -> None:
+        response = client_for(owner).post(
+            "/listings", {**LISTING, "time_limit_minutes": minutes}, format="json"
+        )
+
+        assert response.status_code == 201
+        assert response.json()["time_limit_minutes"] == minutes
+
+    def test_accepts_the_longest_description(self, owner: Account) -> None:
+        response = client_for(owner).post(
+            "/listings", {**LISTING, "description": "x" * 2000}, format="json"
+        )
+
+        assert response.status_code == 201
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"description": ""},
+            {"description": "x" * 2001},
+            {"time_limit_minutes": 0},
+            {"time_limit_minutes": -30},
+            {"time_limit_minutes": 1441},
+            {"time_limit_minutes": "two hours"},
+            {"time_limit_minutes": 90.5},
+            {"availability": ""},
+            {"availability": "some"},
+            {"availability": "Plenty"},
+        ],
+    )
+    def test_rejects_invalid_values(self, owner: Account, listing: StudySpot, change: dict) -> None:
+        client = client_for(owner)
+
+        created = client.post("/listings", {**LISTING, **change}, format="json")
+        patched = client.patch(f"/listings/{listing.pk}", change, format="json")
+
+        assert created.status_code == 422
+        assert patched.status_code == 422
+        assert StudySpot.objects.count() == 1
+        listing.refresh_from_db()
+        assert (listing.description, listing.time_limit_minutes, listing.availability) == (
+            None,
+            None,
+            None,
+        )
+
+    def test_an_imported_spot_serves_them_as_null(self) -> None:
+        spot = imported_spot()
+
+        body = APIClient().get(f"/spots/{spot.pk}").json()
+
+        assert {name: body[name] for name in DETAILS} == dict.fromkeys(DETAILS)
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"time_limit_minutes": 0},
+            {"time_limit_minutes": 1441},
+            {"availability": ""},
+            {"availability": "some"},
+        ],
+    )
+    def test_the_database_refuses_invalid_values(self, fields: dict) -> None:
+        with pytest.raises(IntegrityError), transaction.atomic():
+            imported_spot(**fields)
+
+
+def test_listing_does_not_move_neighborhood_centre(owner: Account) -> None:
+    location = {**LISTING, "neighborhood": "Greenwich Village"}
+    centre = imported_spot(neighborhood=location["neighborhood"])
     client = client_for(owner)
     listing = client.post("/listings", location, format="json")
     assert listing.status_code == 201
     url = f"/listings/{listing.data['id']}"
     assert client.patch(url, {"latitude": 51.5074}, format="json").status_code == 422
+    # A coordinate-only change is checked against the city bounds, not the
+    # declared neighborhood: there is no neighborhood geometry to check it
+    # against, so a listing may move within the city while its label stays.
     assert client.patch(url, {"latitude": 40.9}, format="json").status_code == 200
 
     response = APIClient().get("/spots", {"near_neighborhood": "Greenwich Village"})
     assert response.status_code == 200
-    assert response.data["items"][0]["id"] == "fixture:neighborhood-centre"
+    assert response.data["items"][0]["id"] == centre.pk
     assert response.data["items"][0]["distance_metres"] == 0

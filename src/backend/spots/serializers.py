@@ -19,6 +19,7 @@ from .models import (
     LISTING_CATEGORIES,
     MAX_FILTER_LENGTH,
     MAX_LIMIT,
+    MAX_OFFSET,
     Borough,
     Review,
     ReviewReply,
@@ -58,7 +59,15 @@ class StudySpotSerializer(serializers.ModelSerializer):
             "indoor_seating",
             "venue_wifi",
             "opening_hours",
+            "description",
+            "time_limit_minutes",
+            "availability",
         ]
+
+
+class OwnedListingSerializer(StudySpotSerializer):
+    class Meta(StudySpotSerializer.Meta):
+        fields = [*StudySpotSerializer.Meta.fields, "listing_status"]
 
 
 class NearbySpotSerializer(StudySpotSerializer):
@@ -95,6 +104,9 @@ def neighborhood_centre(name: str) -> Coordinates | None:
     in the water. Longitude can be averaged directly because no neighborhood in
     the city straddles the antimeridian.
     """
+    # Imported spots only, not ``public()``: an approved listing is placed by
+    # its owner, and letting it count would let one listing drag the centre
+    # that every other spot's distance is measured from.
     centre = StudySpot.objects.filter(owner__isnull=True, neighborhood__iexact=name).aggregate(
         latitude=Avg("latitude"), longitude=Avg("longitude")
     )
@@ -130,8 +142,7 @@ class ListingSerializer(serializers.ModelSerializer):
     fields the importer derives from city data -- the nearest subway station,
     the nearby-spot count, the city Wi-Fi hotspot and the sidewalk licence --
     are not writable here, and a body that names one is rejected rather than
-    quietly ignored. Responses use :class:`StudySpotSerializer`, so a listing
-    looks to every reader like any other spot.
+    quietly ignored.
     """
 
     name = serializers.CharField(max_length=120)
@@ -162,11 +173,15 @@ class ListingSerializer(serializers.ModelSerializer):
             "indoor_seating",
             "venue_wifi",
             "opening_hours",
+            "description",
+            "time_limit_minutes",
+            "availability",
         ]
         # These columns are null when there is no value. Allowing "" as well
         # would give "no value" two spellings.
         extra_kwargs = {
-            name: {"allow_blank": False} for name in ("address", "neighborhood", "opening_hours")
+            name: {"allow_blank": False}
+            for name in ("address", "neighborhood", "opening_hours", "description", "availability")
         }
 
     def to_internal_value(self, data: Any) -> dict[str, Any]:
@@ -188,18 +203,24 @@ class ListingSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"latitude": "Choose coordinates within New York City."}
                 )
-        if "neighborhood" in attrs or "borough" in attrs:
-            neighborhood = attrs.get("neighborhood", getattr(existing, "neighborhood", None))
-            borough = attrs.get("borough", getattr(existing, "borough", None))
-            if (
-                neighborhood
-                and not StudySpot.objects.filter(
-                    owner__isnull=True, borough=borough, neighborhood__iexact=neighborhood
-                ).exists()
-            ):
-                raise serializers.ValidationError(
-                    {"neighborhood": "Choose an existing neighborhood in this borough."}
-                )
+        neighborhood = attrs.get("neighborhood", getattr(existing, "neighborhood", None))
+        borough = attrs.get("borough", getattr(existing, "borough", None))
+        # Checked only when the pair changes, so re-sending a stored value is
+        # never rejected, including on a listing saved before this rule.
+        changed = existing is None or (neighborhood, borough) != (
+            existing.neighborhood,
+            existing.borough,
+        )
+        if (
+            changed
+            and neighborhood
+            and not StudySpot.objects.filter(
+                owner__isnull=True, borough=borough, neighborhood__iexact=neighborhood
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                {"neighborhood": "Choose an existing neighborhood in this borough."}
+            )
         return attrs
 
 
@@ -295,7 +316,8 @@ def offset_field() -> serializers.IntegerField:
         required=False,
         default=0,
         min_value=0,
-        help_text="Rows to skip before this page.",
+        max_value=MAX_OFFSET,
+        help_text=f"Rows to skip before this page, 0 to {MAX_OFFSET}.",
     )
 
 
@@ -553,6 +575,7 @@ class ReviewSerializer(serializers.ModelSerializer):
             "body",
             "created_at",
             "updated_at",
+            "hidden_at",
             "reply",
         ]
 

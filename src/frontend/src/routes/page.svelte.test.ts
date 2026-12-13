@@ -9,12 +9,18 @@
  */
 
 import { page, userEvent } from 'vitest/browser';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-svelte';
 
 import Home from './+page.svelte';
 import type { Facets, NearbySpotPage, SpotPage, StudySpot } from '$lib/contract';
 import type { NeighborhoodGroup } from '$lib/near';
+
+const { goto } = vi.hoisted(() => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', async (original) => ({
+	...(await original<typeof import('$app/navigation')>()),
+	goto
+}));
 
 /** What the build-time loader hands the page: the picker's neighborhoods. */
 const NEIGHBORHOODS: NeighborhoodGroup[] = [
@@ -23,7 +29,11 @@ const NEIGHBORHOODS: NeighborhoodGroup[] = [
 ];
 
 function renderHome() {
-	return render(Home, { data: { neighborhoods: NEIGHBORHOODS }, params: {}, form: undefined });
+	return render(Home, {
+		data: { neighborhoods: NEIGHBORHOODS, bestSeats: [] },
+		params: {},
+		form: undefined
+	});
 }
 
 const FACETS: Facets = {
@@ -142,6 +152,12 @@ afterEach(() => {
 const box = () => page.getByLabelText('Where');
 const searchButton = () => page.getByRole('button', { name: 'Search' });
 
+/** The filters live behind a menu button; open it, unless it already is. */
+async function openFilters(): Promise<void> {
+	const menu = page.getByRole('button', { name: /^Filters/ });
+	if (menu.element().getAttribute('aria-expanded') !== 'true') await menu.click();
+}
+
 describe('the search box', () => {
 	it('searches for what it holds when submitted', async () => {
 		renderHome();
@@ -163,6 +179,7 @@ describe('the search box', () => {
 
 		// Emptied by hand, with no second submit -- exactly the reported bug.
 		await box().clear();
+		await openFilters();
 		await page.getByLabelText(/^Borough/).selectOptions('Bronx');
 
 		await expect.element(page.getByText('Allerton Library')).toBeInTheDocument();
@@ -175,6 +192,7 @@ describe('the search box', () => {
 		renderHome();
 
 		await box().fill('library');
+		await openFilters();
 		await page.getByLabelText(/^Borough/).selectOptions('Bronx');
 
 		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
@@ -281,6 +299,16 @@ function facetRequests() {
 	return calls.filter((call) => call.path === '/api/spots/facets');
 }
 
+describe('the Filters badge', () => {
+	it('counts a filter set to false, which narrows like any other', async () => {
+		renderHome();
+
+		await openFilters();
+		await page.getByLabelText(/^Cost policy/).selectOptions('Purchase required');
+		await expect.element(page.getByRole('button', { name: 'Filters 1' })).toBeInTheDocument();
+	});
+});
+
 describe('the filter counts', () => {
 	it('are fetched for the whole snapshot on arrival', async () => {
 		renderHome();
@@ -295,11 +323,54 @@ describe('the filter counts', () => {
 		// borough that holds one of them.
 		renderHome();
 
+		await openFilters();
 		await page.getByLabelText(/^Borough/).selectOptions('Bronx');
 		await expect.element(page.getByText('Allerton Library')).toBeInTheDocument();
 
 		const latest = facetRequests()[facetRequests().length - 1];
 		expect(latest.parameters.get('borough')).toBe('Bronx');
+	});
+
+	it('keeps Borough and Type selected when their facets disappear', async () => {
+		const fetch = globalThis.fetch;
+		globalThis.fetch = (input, init) => {
+			const url = new URL(String(input), window.location.origin);
+			if (url.searchParams.get('no_purchase_needed') !== 'true') return fetch(input, init);
+			if (url.pathname === '/api/spots/facets') {
+				return Promise.resolve(
+					json({
+						...FACETS,
+						boroughs: [],
+						categories: [{ value: 'public_library', count: 42 }]
+					})
+				);
+			}
+			if (url.pathname === '/api/spots') {
+				return Promise.resolve(
+					json({
+						items: [],
+						pagination: { limit: 20, offset: 0, count: 0, total: 0, has_more: false }
+					})
+				);
+			}
+			return fetch(input, init);
+		};
+		renderHome();
+		await openFilters();
+		const borough = page.getByLabelText(/^Borough/);
+		const category = page.getByLabelText(/^Type/);
+		const cost = page.getByLabelText(/^Cost policy/);
+		await borough.selectOptions('Manhattan');
+		await category.selectOptions('academic_library');
+		await cost.selectOptions('Free');
+
+		await expect.element(page.getByText('No places match these filters.')).toBeInTheDocument();
+		await expect
+			.element(category.getByRole('option', { name: 'Public library (42)' }))
+			.toBeInTheDocument();
+		expect((borough.element() as HTMLSelectElement).value).toBe('Manhattan');
+		expect((category.element() as HTMLSelectElement).value).toBe('academic_library');
+		expect((cost.element() as HTMLSelectElement).value).toBe('true');
 	});
 
 	it('are refetched for the search as well', async () => {
@@ -426,10 +497,11 @@ describe('typing into the box', () => {
 describe('the Map tab in the header', () => {
 	/**
 	 * Disambiguates it from the Map half of the segmented control over the
-	 * results, which is named the same thing and appears once there are any.
+	 * results, which is named the same thing and appears once there are any,
+	 * and from the Map tab in the landing page's phone, a navigation of its own.
 	 */
 	async function openMap() {
-		const navigation = page.getByRole('navigation');
+		const navigation = page.getByRole('navigation', { name: 'Main navigation' });
 		const menu = navigation.getByRole('button', { name: 'Site navigation' });
 		if (menu.query()) await menu.click();
 		await navigation.getByRole('button', { name: 'Map' }).click();
@@ -521,12 +593,12 @@ describe('Near me', () => {
 	}
 
 	const nearMe = () => page.getByRole('button', { name: 'Near me' });
-	const picker = () => page.getByLabelText(/^Near neighborhood/);
 
 	it('orders the city by distance from where the browser says you are', async () => {
 		allow();
 		renderHome();
 
+		await openFilters();
 		await nearMe().click();
 
 		await expect.element(page.getByText('400 m from you')).toBeInTheDocument();
@@ -539,6 +611,7 @@ describe('Near me', () => {
 		refuse(1);
 		renderHome();
 
+		await openFilters();
 		await nearMe().click();
 
 		await expect
@@ -551,6 +624,7 @@ describe('Near me', () => {
 		stubGeolocation(undefined);
 		renderHome();
 
+		await openFilters();
 		await nearMe().click();
 
 		await expect
@@ -562,10 +636,29 @@ describe('Near me', () => {
 		refuse(3);
 		renderHome();
 
+		await openFilters();
 		await nearMe().click();
 
 		await expect.element(page.getByRole('alert').getByText(/Try again/)).toBeInTheDocument();
 	});
+
+	it('empties the search box, because a search cannot be ordered by distance', async () => {
+		allow();
+		renderHome();
+		await box().fill('library');
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+
+		await openFilters();
+		await nearMe().click();
+
+		await expect.element(page.getByText('400 m from you')).toBeInTheDocument();
+		expect((box().element() as HTMLInputElement).value).toBe('');
+		expect(lastRequest().parameters.has('q')).toBe(false);
+	});
+});
+
+describe('Nearest first from a neighborhood', () => {
+	const picker = () => page.getByLabelText(/^Near neighborhood/);
 
 	it('offers the neighborhoods grouped under their boroughs', async () => {
 		renderHome();
@@ -584,6 +677,7 @@ describe('Near me', () => {
 	it('orders by distance from a chosen neighborhood', async () => {
 		renderHome();
 
+		await openFilters();
 		await picker().selectOptions('Greenwich Village');
 
 		await expect.element(page.getByText('400 m from Greenwich Village')).toBeInTheDocument();
@@ -593,6 +687,7 @@ describe('Near me', () => {
 
 	it('keeps the ordering when the next page is fetched', async () => {
 		renderHome();
+		await openFilters();
 		await picker().selectOptions('Greenwich Village');
 		await expect.element(page.getByText('Jefferson Market Library')).toBeInTheDocument();
 
@@ -604,20 +699,21 @@ describe('Near me', () => {
 	});
 
 	it('empties the search box, because a search cannot be ordered by distance', async () => {
-		allow();
 		renderHome();
 		await box().fill('library');
 		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
 
-		await nearMe().click();
+		await openFilters();
+		await picker().selectOptions('Greenwich Village');
 
-		await expect.element(page.getByText('400 m from you')).toBeInTheDocument();
+		await expect.element(page.getByText('400 m from Greenwich Village')).toBeInTheDocument();
 		expect((box().element() as HTMLInputElement).value).toBe('');
 		expect(lastRequest().parameters.has('q')).toBe(false);
 	});
 
 	it('ends when a search is typed', async () => {
 		renderHome();
+		await openFilters();
 		await picker().selectOptions('Greenwich Village');
 		await expect.element(page.getByText('Jefferson Market Library')).toBeInTheDocument();
 
@@ -631,7 +727,9 @@ describe('Near me', () => {
 
 	it('survives Clear filters, which only clears the filters', async () => {
 		renderHome();
+		await openFilters();
 		await picker().selectOptions('Greenwich Village');
+		await openFilters();
 		await page.getByLabelText(/^Borough/).selectOptions('Bronx');
 		await expect.poll(() => lastRequest().parameters.get('borough')).toBe('Bronx');
 
@@ -645,7 +743,9 @@ describe('Near me', () => {
 
 	it('can be stopped, which goes back to the usual order', async () => {
 		renderHome();
+		await openFilters();
 		await picker().selectOptions('Greenwich Village');
+		await openFilters();
 		await page.getByLabelText(/^Borough/).selectOptions('Bronx');
 		await expect.poll(() => lastRequest().parameters.get('borough')).toBe('Bronx');
 
@@ -656,4 +756,267 @@ describe('Near me', () => {
 		expect(lastRequest().parameters.get('borough')).toBe('Bronx');
 		await expect.element(page.getByText(/ m from /)).not.toBeInTheDocument();
 	});
+});
+
+describe('Wander', () => {
+	const wander = () => page.getByRole('button', { name: 'Wander' });
+
+	beforeEach(() => goto.mockClear());
+
+	it('opens one spot picked at random from everything the filters allow', async () => {
+		renderHome();
+		await openFilters();
+		await page.getByLabelText(/^Borough/).selectOptions('Bronx');
+		await expect.element(page.getByText('Allerton Library')).toBeInTheDocument();
+
+		await wander().click();
+
+		await expect.poll(() => goto.mock.calls.length).toBe(1);
+		expect(goto.mock.calls[0][0]).toMatch(/\/spots\/facdb:allerton$/);
+		expect(lastRequest().parameters.get('limit')).toBe('1');
+		expect(lastRequest().parameters.get('borough')).toBe('Bronx');
+	});
+
+	it('picks from the search when there is a word in the box', async () => {
+		renderHome();
+		await box().fill('library');
+
+		await wander().click();
+
+		await expect.poll(() => goto.mock.calls.length).toBe(1);
+		// Two matches: one request to count them, a second at a random offset.
+		const searches = calls.filter(
+			(call) => call.path === '/api/spots/search' && call.parameters.get('limit') === '1'
+		);
+		expect(searches).toHaveLength(2);
+		expect(searches.every((call) => call.parameters.get('q') === 'library')).toBe(true);
+		expect(Number(searches[1].parameters.get('offset'))).toBeLessThan(2);
+	});
+});
+
+describe('the search shortcut', () => {
+	it('selects what is in the box on Ctrl+K', async () => {
+		renderHome();
+		await box().fill('library');
+		(box().element() as HTMLInputElement).blur();
+
+		await userEvent.keyboard('{Control>}k{/Control}');
+
+		const input = box().element() as HTMLInputElement;
+		expect(document.activeElement).toBe(input);
+		expect([input.selectionStart, input.selectionEnd]).toEqual([0, 'library'.length]);
+	});
+});
+
+describe('validation errors', () => {
+	const overlong = 'x'.repeat(200);
+	const message = 'Ensure this field has no more than 120 characters.';
+	const searchMessage = `Search: ${message}`;
+	const campusMessage = `Campus: ${message}`;
+
+	beforeEach(() => {
+		const fallback = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(input), window.location.origin);
+			if (!['/api/spots', '/api/spots/search', '/api/spots/facets'].includes(url.pathname)) {
+				return fallback(input, init);
+			}
+			calls.push({ path: url.pathname, parameters: url.searchParams });
+
+			const details = ['q', 'university']
+				.filter((field) => (url.searchParams.get(field)?.length ?? 0) > 120)
+				.map((field) => ({ field: `query.${field}`, message, type: 'string_too_long' }));
+			if (details.length) {
+				return Response.json(
+					{
+						error: {
+							code: 'validation_error',
+							message: 'The request could not be validated.',
+							details
+						}
+					},
+					{ status: 422 }
+				);
+			}
+			if (url.pathname === '/api/spots/facets') {
+				return json(
+					url.searchParams.has('q') ? { ...FACETS, free_public_wifi: 0, indoor_seating: 0 } : FACETS
+				);
+			}
+			return json(
+				onePage(
+					url.searchParams.has('q')
+						? spot('facdb:bobst', 'Bobst Library')
+						: spot('facdb:allerton', 'Allerton Library'),
+					false
+				)
+			);
+		}) as typeof globalThis.fetch;
+	});
+
+	function expectNoRefusedFacets(): void {
+		expect(
+			facetRequests().some(
+				(call) =>
+					(call.parameters.get('q')?.length ?? 0) > 120 ||
+					(call.parameters.get('university')?.length ?? 0) > 120
+			)
+		).toBe(false);
+	}
+
+	it('explains an overlong search without sending it to the facets endpoint', async () => {
+		renderHome();
+		await expect.element(page.getByText('(34)')).toBeInTheDocument();
+
+		await box().fill(overlong);
+		await searchButton().click();
+
+		await expect.element(page.getByRole('alert')).toHaveTextContent(searchMessage);
+		await expect
+			.element(page.getByText('The request could not be validated.', { exact: true }))
+			.not.toBeInTheDocument();
+		expect((box().element() as HTMLInputElement).value).toBe(overlong);
+		expectNoRefusedFacets();
+	});
+
+	it('recovers zero counts after a refused search and narrows them again after correction', async () => {
+		renderHome();
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await expect.element(page.getByText('(0)', { exact: true }).nth(1)).toBeInTheDocument();
+
+		await box().fill(overlong);
+		await searchButton().click();
+		await expect.element(page.getByRole('alert')).toHaveTextContent(searchMessage);
+		await expect.element(page.getByText('(34)')).toBeInTheDocument();
+		await expect.element(page.getByText('(3)')).toBeInTheDocument();
+		expectNoRefusedFacets();
+
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await expect.element(page.getByText('(0)', { exact: true }).nth(1)).toBeInTheDocument();
+		await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+		expect(facetRequests().at(-1)?.parameters.get('q')).toBe('library');
+	});
+
+	it('labels a refused Campus filter and keeps the valid search in the facet scope', async () => {
+		renderHome();
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await openFilters();
+
+		await page.getByLabelText(/^Campus/).fill(overlong);
+		await searchButton().click();
+
+		await expect.element(page.getByRole('alert')).toHaveTextContent(campusMessage);
+		expect((page.getByLabelText(/^Campus/).element() as HTMLInputElement).value).toBe(overlong);
+		expect(facetRequests().at(-1)?.parameters.get('q')).toBe('library');
+		expect(facetRequests().at(-1)?.parameters.has('university')).toBe(false);
+		expectNoRefusedFacets();
+	});
+
+	it('labels both refused fields and excludes both from the facet scope', async () => {
+		renderHome();
+		await openFilters();
+
+		await box().fill(overlong);
+		await page.getByLabelText(/^Campus/).fill(overlong);
+		await searchButton().click();
+
+		await expect
+			.element(page.getByRole('alert'))
+			.toHaveTextContent(`${searchMessage} ${campusMessage}`);
+		await expect.element(page.getByText('(34)')).toBeInTheDocument();
+		await expect.element(page.getByText('(3)')).toBeInTheDocument();
+		expectNoRefusedFacets();
+	});
+
+	it('explains a refused Wander search and clears its notice on the next valid search', async () => {
+		renderHome();
+		await box().fill(overlong);
+		await searchButton().click();
+		await expect.element(page.getByRole('alert')).toBeInTheDocument();
+
+		await page.getByRole('button', { name: 'Wander' }).click();
+
+		await expect
+			.poll(() => document.querySelector('.wander-notice')?.textContent)
+			.toBe(searchMessage);
+
+		await box().fill('library');
+		await searchButton().click();
+		await expect.element(page.getByText('Bobst Library')).toBeInTheDocument();
+		await expect.poll(() => document.querySelector('.wander-notice')).toBeNull();
+	});
+
+	it('returns to idle without an alert when the refused query is cleared', async () => {
+		renderHome();
+		await box().fill(overlong);
+		await searchButton().click();
+		await expect.element(page.getByRole('alert')).toBeInTheDocument();
+
+		await box().clear();
+
+		await expect.element(page.getByRole('alert')).not.toBeInTheDocument();
+		await expect
+			.element(page.getByRole('region', { name: 'Search results' }))
+			.not.toBeInTheDocument();
+		await expect.element(page.getByText('Searching…', { exact: true })).not.toBeInTheDocument();
+	});
+
+	it.each(['network_error', 'database_unavailable'])(
+		'keeps the existing filter counts and controls after %s',
+		async (code) => {
+			const fallback = globalThis.fetch;
+			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = new URL(String(input), window.location.origin);
+				if (url.pathname === '/api/spots/search' && url.searchParams.get('q') === 'cafe') {
+					calls.push({ path: url.pathname, parameters: url.searchParams });
+					if (code === 'network_error') throw new TypeError('Failed to fetch');
+					return Response.json(
+						{ error: { code, message: 'The database is unavailable.', details: [] } },
+						{ status: 503 }
+					);
+				}
+				if (url.pathname === '/api/spots/facets' && url.searchParams.get('q') === 'cafe') {
+					calls.push({ path: url.pathname, parameters: url.searchParams });
+					return json({
+						...FACETS,
+						boroughs: [],
+						categories: [],
+						universities: [],
+						free_public_wifi: 0,
+						indoor_seating: 0
+					});
+				}
+				return fallback(input, init);
+			}) as typeof globalThis.fetch;
+			renderHome();
+			await openFilters();
+			await page.getByLabelText(/^Borough/).selectOptions('Bronx');
+			await expect.element(page.getByText('Allerton Library')).toBeInTheDocument();
+			await expect.element(page.getByText('(34)')).toBeInTheDocument();
+			await expect.element(page.getByText('(3)')).toBeInTheDocument();
+
+			await box().fill('cafe');
+			await searchButton().click();
+
+			await expect
+				.element(page.getByRole('alert'))
+				.toHaveTextContent(
+					code === 'network_error'
+						? 'Could not reach StudySpot. Check your connection and try again.'
+						: 'The study-spot database is unavailable. Try again shortly.'
+				);
+			await expect.element(page.getByText('(34)')).toBeInTheDocument();
+			await expect.element(page.getByText('(3)')).toBeInTheDocument();
+			await expect.element(page.getByLabelText(/^Borough/)).toHaveValue('Bronx');
+			await expect.element(page.getByLabelText(/^Type/)).toBeEnabled();
+			await expect.element(page.getByLabelText(/^Campus/)).toBeEnabled();
+			expect(facetRequests().some((call) => call.parameters.get('q') === 'cafe')).toBe(false);
+		}
+	);
 });

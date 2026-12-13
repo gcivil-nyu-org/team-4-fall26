@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { ApiError } from '$lib/api';
 	import {
 		boardDate,
 		boardError,
@@ -16,8 +17,10 @@
 	} from '$lib/board';
 	import BoardComposer from './BoardComposer.svelte';
 	import BoardComments from './BoardComments.svelte';
-	import BoardReport from './BoardReport.svelte';
+	import ContentReport from '$lib/ContentReport.svelte';
 	import BoardTags from './BoardTags.svelte';
+
+	type PostFailure = { kind: 'not-found' } | { kind: 'retryable'; message: string };
 
 	let {
 		postId,
@@ -34,7 +37,7 @@
 	} = $props();
 	let post = $state<BoardPost | null>(null);
 	let loading = $state(true);
-	let error = $state('');
+	let error = $state<PostFailure | null>(null);
 	let editing = $state(false);
 	let commentDraft = $state('');
 	let deleting = $state(false);
@@ -52,12 +55,18 @@
 	async function load(quiet = false) {
 		const current = ++request;
 		if (!quiet) loading = true;
-		error = '';
+		error = null;
 		try {
 			const result = await fetchBoardPost(postId);
 			if (alive && current === request) post = result;
 		} catch (cause) {
-			if (alive && current === request) error = boardError(cause);
+			if (!alive || current !== request) return;
+			if (cause instanceof ApiError && cause.status === 404) {
+				post = null;
+				error = { kind: 'not-found' };
+			} else {
+				error = { kind: 'retryable', message: boardError(cause) };
+			}
 		} finally {
 			if (alive && current === request) loading = false;
 		}
@@ -74,12 +83,12 @@
 		if (deleting || !window.confirm('Delete this post and its comments? This cannot be undone.'))
 			return;
 		deleting = true;
-		error = '';
+		error = null;
 		try {
 			await deleteBoardPost(postId);
 			if (alive) await ondeleted();
 		} catch (cause) {
-			if (alive) error = boardError(cause);
+			if (alive) error = { kind: 'retryable', message: boardError(cause) };
 		} finally {
 			if (alive) deleting = false;
 		}
@@ -88,9 +97,13 @@
 
 <a class="board-back" href={boardUrl(filters)}>Back to board</a>
 {#if notice}<p role="status">{notice}</p>{/if}
-{#if error}
+{#if error?.kind === 'not-found'}
 	<div class="board-error" role="alert">
-		<p>{error}</p>
+		<h1>This post no longer exists.</h1>
+	</div>
+{:else if error?.kind === 'retryable'}
+	<div class="board-error" role="alert">
+		<p>{error.message}</p>
 		<button type="button" onclick={() => load()}>Retry post</button>
 	</div>
 {/if}
@@ -100,6 +113,7 @@
 		<BoardComposer {access} initial={post} onsubmit={save} oncancel={() => (editing = false)} />
 	{:else}
 		<article class="board-detail" data-post-id={post.id} aria-label="Board post">
+			{#if post.is_pinned}<p class="board-pinned">Pinned by staff</p>{/if}
 			<p class="board-meta"><span>{kindLabels[post.kind]}</span></p>
 			<h1>{post.title}</h1>
 			<p class="board-meta">
@@ -124,7 +138,7 @@
 					>{/if}
 			</div>
 			{#if post.can_report && access?.can_report}
-				<BoardReport
+				<ContentReport
 					target="post"
 					limit={access.limits.reason}
 					onsubmit={(reason) => reportBoardPost(postId, reason)}

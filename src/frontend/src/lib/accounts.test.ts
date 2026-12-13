@@ -141,7 +141,10 @@ describe('createListing', () => {
 			no_purchase_needed: false,
 			indoor_seating: true,
 			venue_wifi: null,
-			opening_hours: null
+			opening_hours: null,
+			description: null,
+			time_limit_minutes: null,
+			availability: null
 		};
 		const { calls, fetcher } = recording(() => json({ id: 'listing:new', ...draft }, 201));
 

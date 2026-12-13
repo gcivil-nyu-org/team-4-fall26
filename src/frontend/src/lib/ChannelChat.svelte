@@ -28,6 +28,7 @@
 	import { tick } from 'svelte';
 	import {
 		communityRequest,
+		reportMessage,
 		type Channel,
 		type DirectConversation,
 		type Message
@@ -61,14 +62,16 @@
 	let draft = $state('');
 	let showSearch = $state(false);
 
-	let results = $state<Pick<Message, 'id' | 'author_name' | 'created_at' | 'content'>[] | null>(
-		null
-	);
+	let results = $state<
+		| (Pick<Message, 'id' | 'author_name' | 'created_at' | 'content'> &
+				Partial<Pick<Message, 'deleted_at' | 'hidden_at'>>)[]
+		| null
+	>(null);
 	let showPinsPanel = $state(false);
 	let pins = $state<Message[] | null>(null);
 	let error = $state('');
 	let files = $state<FileList>();
-	let thread = $state<{ id: number; content: string } | null>(null);
+	let thread = $state<Pick<Message, 'id' | 'content' | 'deleted_at' | 'hidden_at'> | null>(null);
 	let lastRead = $state(0);
 	async function mark(unread_from?: number) {
 		try {
@@ -88,6 +91,8 @@
 		refreshCount = 0;
 	let polling = false;
 	let generation = 0;
+	let pinsGeneration = 0;
+	let pinsInFlight = false;
 	let messageList = $state<HTMLDivElement>();
 	let composeEl = $state<HTMLTextAreaElement>();
 
@@ -160,12 +165,25 @@
 	function replyPreview(id: number): string {
 		const msg = messages.find((m) => m.id === id);
 		if (!msg) return `Message #${id}`;
-		if (msg.deleted_at) return 'Original message was deleted';
+		if (msg.deleted_at) return msg.hidden_at ? 'Message hidden by staff' : 'Message deleted';
 		return msg.content.slice(0, 100) + (msg.content.length > 100 ? '…' : '');
 	}
 
 	function replyAuthor(id: number): string {
 		return messages.find((m) => m.id === id)?.author_name ?? 'Unknown';
+	}
+
+	function reconcileSelections(updates: Message[]) {
+		if (!updates.length) return;
+		const refreshed = new Map(updates.map((message) => [message.id, message]));
+		if (replyTo) replyTo = refreshed.get(replyTo.id) ?? replyTo;
+		if (thread) thread = refreshed.get(thread.id) ?? thread;
+		if (editingId !== null && refreshed.get(editingId)?.deleted_at) {
+			editingId = null;
+			draft = '';
+		}
+		if (results) results = results.map((item) => refreshed.get(item.id) ?? item);
+		if (pins) pins = pins.map((item) => refreshed.get(item.id) ?? item);
 	}
 
 	async function scrollToBottom() {
@@ -181,6 +199,7 @@
 			);
 			if (current !== generation) return;
 			messages = page.items;
+			reconcileSelections(page.items);
 			cursor = page.items.at(-1)?.id ?? 0;
 			hasOlder = page.has_more;
 			error = '';
@@ -195,7 +214,8 @@
 		polling = true;
 		const current = generation;
 		try {
-			const visible = ++refreshCount % 3 === 0 ? messages.slice(-250).map((m) => m.id) : [];
+			const refreshPanels = ++refreshCount % 3 === 0;
+			const visible = refreshPanels ? messages.slice(-250).map((m) => m.id) : [];
 			const page = await pollMessages<Message>(base() + '/messages', cursor, visible);
 			if (current !== generation) return;
 			const previous = cursor;
@@ -203,6 +223,8 @@
 			const merged = mergeMessages(messages, page.updates);
 			if (!preserveHistory) hasOlder ||= merged.length > 250;
 			messages = preserveHistory ? merged : merged.slice(-250);
+			reconcileSelections(page.updates);
+			if (refreshPanels && showPinsPanel) void loadPins(true);
 			if (
 				cursor > previous &&
 				messageList &&
@@ -233,6 +255,7 @@
 			);
 			if (current !== generation) return;
 			messages = mergeMessages(page.items, messages);
+			reconcileSelections(page.items);
 			hasOlder = page.has_more;
 			await tick();
 			if (current === generation && scrollEl)
@@ -320,17 +343,28 @@
 		}
 	}
 
-	async function loadPins() {
+	async function loadPins(refresh = false) {
+		if (refresh && pinsInFlight) return;
+		pinsInFlight = true;
+		const current = generation;
+		const request = ++pinsGeneration;
 		try {
-			pins = (await communityRequest<{ items: Message[] }>(`${base()}/pins`)).items;
+			const result = await communityRequest<{ items: Message[] }>(`${base()}/pins`);
+			if (current !== generation || request !== pinsGeneration || (refresh && !showPinsPanel))
+				return;
+			pins = result.items;
+			reconcileSelections(messages.filter((message) => message.deleted_at));
 			results = null;
 			showPinsPanel = true;
 		} catch (cause) {
-			error = problem(cause);
+			if (current === generation && request === pinsGeneration) error = problem(cause);
+		} finally {
+			if (request === pinsGeneration) pinsInFlight = false;
 		}
 	}
 
 	function closeOverlay() {
+		pinsGeneration++;
 		results = null;
 		pins = null;
 		showSearch = false;
@@ -404,10 +438,9 @@
 				aria-label="Search messages"
 				title="Search"
 				onclick={() => {
+					pinsGeneration++;
 					showSearch = !showSearch;
-					if (!showSearch) {
-						results = null;
-					}
+					results = null;
 					pins = null;
 					showPinsPanel = false;
 				}}
@@ -422,6 +455,7 @@
 				onclick={() => {
 					void loadPins();
 					showSearch = false;
+					results = null;
 				}}
 			>
 				<Pin size={18} />
@@ -434,6 +468,7 @@
 			url={`/communities/${communityId}/messages/search`}
 			onresults={(items) => {
 				results = items;
+				reconcileSelections(messages.filter((message) => message.deleted_at));
 				pins = null;
 			}}
 			onerror={(s) => (error = s)}
@@ -463,7 +498,13 @@
 							<strong>{item.author_name}</strong>
 							<time>{formatTime(item.created_at)}</time>
 						</div>
-						<p>{item.content}</p>
+						<p>
+							{item.deleted_at
+								? item.hidden_at
+									? 'Message hidden by staff'
+									: 'Message deleted'
+								: item.content}
+						</p>
 						{#if results === null && (role === 'owner' || role === 'moderator')}
 							<button
 								class={chatControls.ghost}
@@ -566,7 +607,7 @@
 								<time class="timestamp" datetime={message.created_at}
 									>{formatTime(message.created_at)}</time
 								>
-								{#if message.pinned_at}<span class="pin-badge">📌</span>{/if}
+								{#if !message.deleted_at && message.pinned_at}<span class="pin-badge">📌</span>{/if}
 							</div>
 						{/if}
 						{#if message.reply_to}
@@ -575,7 +616,7 @@
 								<span class="reply-text">{replyPreview(message.reply_to)}</span>
 							</div>
 						{/if}
-						{#if editingId === message.id}
+						{#if !message.deleted_at && editingId === message.id}
 							<form
 								class="edit-form"
 								onsubmit={(e) => {
@@ -607,7 +648,9 @@
 								</div>
 							</form>
 						{:else}
-							{#if message.deleted_at}This message was deleted.{:else}{#if message.poll}<Ballot
+							{#if message.deleted_at}{message.hidden_at
+									? 'Message hidden by staff'
+									: 'Message deleted'}{:else}{#if message.poll}<Ballot
 										poll={message.poll}
 										url={base() + '/messages' + '/' + message.id + '/vote'}
 										onvote={(poll) =>
@@ -619,7 +662,7 @@
 										>(edited)</small
 									>{/if}{/if}
 						{/if}
-						{#if message.reactions.length}
+						{#if !message.deleted_at && message.reactions.length}
 							<div class="reactions">
 								{#each message.reactions as reaction (reaction.emoji)}
 									<button
@@ -644,6 +687,7 @@
 								{message}
 								canPin={role === 'owner' || role === 'moderator'}
 								onaction={(action) => handleMessageAction(message, action)}
+								onreport={(reason) => reportMessage(base() + '/messages', message.id, reason)}
 								onreact={(emoji) => void change(message, 'POST', '/reactions', { emoji })}
 							/>
 							<EmojiPicker
@@ -710,10 +754,11 @@
 			<div class="reply-bar">
 				<span class="reply-bar-icon">↩</span>
 				<span
-					>Replying to <strong>{replyTo.author_name}</strong> — {replyTo.content.slice(
-						0,
-						60
-					)}{replyTo.content.length > 60 ? '…' : ''}</span
+					>Replying to <strong>{replyTo.author_name}</strong> — {replyTo.deleted_at
+						? replyTo.hidden_at
+							? 'Message hidden by staff'
+							: 'Message deleted'
+						: replyTo.content.slice(0, 60) + (replyTo.content.length > 60 ? '…' : '')}</span
 				>
 				<button class={chatControls.icon} onclick={() => (replyTo = null)} aria-label="Cancel reply"
 					>✕</button

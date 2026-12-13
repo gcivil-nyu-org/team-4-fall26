@@ -20,7 +20,12 @@
 	import Attachment from './Attachment.svelte';
 	import { composeMessage } from './communities';
 	import MessageBody from './MessageBody.svelte';
-	import { communityRequest, type DirectConversation, type DirectMessage } from './communities';
+	import {
+		communityRequest,
+		reportMessage,
+		type DirectConversation,
+		type DirectMessage
+	} from './communities';
 
 	let {
 		conversation,
@@ -98,12 +103,25 @@
 		}
 	}
 	let pins = $state<DirectMessage[]>([]);
-	async function showPins() {
+	let pinsGeneration = 0;
+	let pinsInFlight = false;
+	async function showPins(refresh = false) {
+		if (refresh && pinsInFlight) return;
+		pinsInFlight = true;
+		const current = generation;
+		const request = ++pinsGeneration;
 		try {
-			pins = (await communityRequest<{ items: DirectMessage[] }>(`/dms/${conversation.id}/pins`))
-				.items;
+			const result = await communityRequest<{ items: DirectMessage[] }>(
+				`/dms/${conversation.id}/pins`
+			);
+			if (current !== generation || request !== pinsGeneration || panel !== 'pins') return;
+			pins = result.items;
+			reconcileSelections(messages.filter((message) => message.deleted_at));
 		} catch (e) {
-			error = problem(e);
+			if (current === generation && request === pinsGeneration && panel === 'pins')
+				error = problem(e);
+		} finally {
+			if (request === pinsGeneration) pinsInFlight = false;
 		}
 	}
 	async function pin(item: DirectMessage) {
@@ -114,12 +132,15 @@
 				{ pinned: !item.pinned_at }
 			);
 			messages = messages.map((m) => (m.id === item.id ? updated : m));
-			await showPins();
+			if (panel === 'pins') await showPins();
 		} catch (e) {
 			error = problem(e);
 		}
 	}
-	let matches = $state<Pick<DirectMessage, 'id' | 'author_name' | 'content'>[]>([]);
+	let matches = $state<
+		(Pick<DirectMessage, 'id' | 'author_name' | 'content'> &
+			Partial<Pick<DirectMessage, 'deleted_at' | 'hidden_at'>>)[]
+	>([]);
 	let hasOlder = $state(false);
 	let loadingOlder = $state(false);
 	let preserveHistory = false;
@@ -129,7 +150,9 @@
 	let draft = $state('');
 	let error = $state('');
 	let files = $state<FileList>();
-	let thread = $state<{ id: number; content: string } | null>(null);
+	let thread = $state<Pick<DirectMessage, 'id' | 'content' | 'deleted_at' | 'hidden_at'> | null>(
+		null
+	);
 	let lastRead = $state(0);
 	let autoRead = true;
 	let marking = false;
@@ -179,12 +202,26 @@
 	const problem = (cause: unknown) =>
 		cause instanceof Error ? cause.message : 'Something went wrong.';
 
+	function reconcileSelections(updates: DirectMessage[]) {
+		if (!updates.length) return;
+		const refreshed = new Map(updates.map((message) => [message.id, message]));
+		if (replyTo) replyTo = refreshed.get(replyTo.id) ?? replyTo;
+		if (thread) thread = refreshed.get(thread.id) ?? thread;
+		if (editingId !== null && refreshed.get(editingId)?.deleted_at) {
+			editingId = null;
+			draft = '';
+		}
+		matches = matches.map((item) => refreshed.get(item.id) ?? item);
+		pins = pins.map((item) => refreshed.get(item.id) ?? item);
+	}
+
 	async function load() {
 		const current = ++generation;
 		try {
 			const page = await communityRequest<{ items: DirectMessage[]; has_more: boolean }>(base());
 			if (current !== generation) return;
 			messages = page.items;
+			reconcileSelections(page.items);
 			cursor = page.items.at(-1)?.id ?? 0;
 			hasOlder = page.has_more;
 			error = '';
@@ -203,7 +240,8 @@
 		polling = true;
 		const current = generation;
 		try {
-			const visible = ++refreshCount % 3 === 0 ? messages.slice(-250).map((m) => m.id) : [];
+			const refreshPanels = ++refreshCount % 3 === 0;
+			const visible = refreshPanels ? messages.slice(-250).map((m) => m.id) : [];
 			const page = await pollMessages<DirectMessage>(base(), cursor, visible);
 			if (current !== generation) return;
 
@@ -216,6 +254,8 @@
 			const merged = mergeMessages(messages, page.updates);
 			if (!preserveHistory) hasOlder ||= merged.length > 250;
 			messages = preserveHistory ? merged : merged.slice(-250);
+			reconcileSelections(page.updates);
+			if (refreshPanels && panel === 'pins') void showPins(true);
 			await tick();
 			if (current === generation && shouldFollow) {
 				bottom();
@@ -245,6 +285,7 @@
 			);
 			if (current !== generation) return;
 			messages = mergeMessages(page.items, messages);
+			reconcileSelections(page.items);
 			hasOlder = page.has_more;
 			await tick();
 			scroller.scrollTop += scroller.scrollHeight - oldHeight;
@@ -342,6 +383,8 @@
 			aria-label="Pinned messages"
 			aria-expanded={panel === 'pins'}
 			onclick={() => {
+				pinsGeneration++;
+				pins = [];
 				panel = panel === 'pins' ? null : 'pins';
 				if (panel) void showPins();
 			}}><Pin size={18} /></button
@@ -351,15 +394,22 @@
 			title="Search conversation"
 			aria-label="Search conversation"
 			aria-expanded={panel === 'search'}
-			onclick={() => (panel = panel === 'search' ? null : 'search')}><Search size={18} /></button
+			onclick={() => {
+				pinsGeneration++;
+				matches = [];
+				searched = false;
+				panel = panel === 'search' ? null : 'search';
+			}}><Search size={18} /></button
 		>
 		<button
 			class="chat-icon {chatControls.icon}"
 			title="Conversation settings"
 			aria-label="Conversation settings"
 			aria-expanded={panel === 'settings'}
-			onclick={() => (panel = panel === 'settings' ? null : 'settings')}
-			><Settings size={18} /></button
+			onclick={() => {
+				pinsGeneration++;
+				panel = panel === 'settings' ? null : 'settings';
+			}}><Settings size={18} /></button
 		>
 	</header>
 	<section class="dm-panel" hidden={panel !== 'settings'}>
@@ -377,7 +427,11 @@
 	{#if panel === 'pins'}<section class="dm-panel">
 			<h3>Pinned messages</h3>
 			{#each pins as item (item.id)}<p>
-					<strong>{item.author_name}</strong> · {item.content}
+					<strong>{item.author_name}</strong> · {item.deleted_at
+						? item.hidden_at
+							? 'Message hidden by staff'
+							: 'Message deleted'
+						: item.content}
 					<button class={chatControls.ghost} onclick={() => void pin(item)}>Unpin message</button>
 				</p>{:else}<p>No pinned messages yet.</p>{/each}
 		</section>
@@ -387,16 +441,22 @@
 				url={base() + '/search'}
 				onresults={(items) => {
 					matches = items;
+					reconcileSelections(messages.filter((message) => message.deleted_at));
 					searched = true;
 				}}
 				onerror={(s) => (error = s)}
 			/>{#each matches as item (item.id)}<p>
-					<strong>{item.author_name}</strong> · {item.content}
+					<strong>{item.author_name}</strong> · {item.deleted_at
+						? item.hidden_at
+							? 'Message hidden by staff'
+							: 'Message deleted'
+						: item.content}
 				</p>{:else}{#if searched}<p>No matching messages.</p>{/if}{/each}
 		</section>{/if}
 	{#if thread}{#key thread.id}<ChatThread
 				url={base()}
 				root={thread}
+				privateConversation
 				onclose={() => (thread = null)}
 			/>{/key}{/if}
 	<LinkedMessage loaded={messages} url={base()} />
@@ -454,17 +514,19 @@
 						class:arriving={arriving.has(message.id)}
 						class:deleted={!!message.deleted_at}
 					>
-						{#if message.reply_to}<div class="reply-preview">
-								<span
-									>Replying to {messages.find((item) => item.id === message.reply_to)
-										?.author_name ?? 'an earlier message'}</span
-								>
+						{#if message.reply_to}
+							{@const original = messages.find((item) => item.id === message.reply_to)}
+							<div class="reply-preview">
+								<span>Replying to {original?.author_name ?? 'an earlier message'}</span>
 								<p>
-									{messages.find((item) => item.id === message.reply_to)?.content ??
-										'Earlier message'}
+									{original?.deleted_at
+										? original.hidden_at
+											? 'Message hidden by staff'
+											: 'Message deleted'
+										: (original?.content ?? 'Earlier message')}
 								</p>
 							</div>{/if}
-						{#if editingId === message.id}
+						{#if !message.deleted_at && editingId === message.id}
 							<form
 								class="edit"
 								onsubmit={(event) => {
@@ -482,7 +544,9 @@
 									>
 								</div>
 							</form>
-						{:else if message.deleted_at}<span>Message deleted</span>
+						{:else if message.deleted_at}<span
+								>{message.hidden_at ? 'Message hidden by staff' : 'Message deleted'}</span
+							>
 						{:else}
 							{#if message.poll}<div class="rich-content">
 									<Ballot
@@ -502,6 +566,8 @@
 							<MessageActions
 								{message}
 								onaction={(value) => action(message, value)}
+								onreport={(reason) => reportMessage(base(), message.id, reason)}
+								evidenceNotice="Only this message's text and author name will be shared with staff. Other messages and attachments will not be shared."
 								onreact={(emoji) => void react(message, emoji)}
 							/>
 						</div>{/if}
@@ -518,8 +584,8 @@
 				{#if !grouped(message, messages[index + 1]) || message.edited_at || message.pinned_at}<div
 						class="message-meta"
 					>
-						{#if message.pinned_at}<Pin size={11} /><span>Pinned</span>{/if}<time
-							datetime={message.created_at}>{timeLabel(message.created_at)}</time
+						{#if !message.deleted_at && message.pinned_at}<Pin size={11} /><span>Pinned</span
+							>{/if}<time datetime={message.created_at}>{timeLabel(message.created_at)}</time
 						>{#if message.edited_at}<span>Edited</span>{/if}
 					</div>{/if}
 			</article>
@@ -539,7 +605,13 @@
 	{#if replyTo}<div class="replying">
 			<div>
 				<strong>Replying to {replyTo.author_name}</strong>
-				<p>{replyTo.content}</p>
+				<p>
+					{replyTo.deleted_at
+						? replyTo.hidden_at
+							? 'Message hidden by staff'
+							: 'Message deleted'
+						: replyTo.content}
+				</p>
 			</div>
 			<button class={chatControls.icon} aria-label="Cancel reply" onclick={() => (replyTo = null)}
 				><X size={16} /></button

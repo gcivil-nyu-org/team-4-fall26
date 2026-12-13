@@ -123,6 +123,42 @@ resource "aws_cloudfront_distribution" "main" {
     }
   }
 
+  # The admin renders its own pages, so unlike the JSON API it generates URLs:
+  # form actions, login redirects and asset paths, all root-relative. Those are
+  # only correct when the path it is reached by is the path it is served at, so
+  # these two behaviors reach the API origin WITHOUT api_rewrite stripping a
+  # prefix. Both are inert while django_enable_admin is false -- the application
+  # answers 404 -- and the site bucket holds no key under either prefix.
+  ordered_cache_behavior {
+    path_pattern           = "/admin/*"
+    target_origin_id       = "api"
+    viewer_protocol_policy = "redirect-to-https"
+    compress               = true
+
+    allowed_methods = ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"]
+    cached_methods  = ["GET", "HEAD"]
+
+    # Session-authenticated and per-user, so never cacheable.
+    cache_policy_id            = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security_headers.id
+  }
+
+  ordered_cache_behavior {
+    path_pattern           = "/static/*"
+    target_origin_id       = "api"
+    viewer_protocol_policy = "redirect-to-https"
+    compress               = true
+
+    # Django's own static files, served from the bundle by WhiteNoise.
+    allowed_methods = ["GET", "HEAD", "OPTIONS"]
+    cached_methods  = ["GET", "HEAD"]
+
+    cache_policy_id            = data.aws_cloudfront_cache_policy.caching_disabled.id
+    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security_headers.id
+  }
+
   # No custom_error_response here, deliberately.
   #
   # It is configured per distribution rather than per behavior, so the previous

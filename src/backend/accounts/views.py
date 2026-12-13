@@ -94,16 +94,27 @@ class StudentProfileView(APIView):
         )
 
 
+# One fixed SQL fragment per searchable list column. The column name is part
+# of the SQL text, so callers pick a fragment by key rather than passing a
+# name in: any other key is a KeyError, never a new statement. A row whose
+# column holds a non-array (the serializer never writes one) matches nothing
+# instead of making jsonb_array_elements_text fail the whole query.
+SHARED_LIST_SQL: dict[str, str] = {
+    field: f"""EXISTS (
+        SELECT 1
+        FROM jsonb_array_elements_text(
+            CASE WHEN jsonb_typeof("{field}") = 'array' THEN "{field}" ELSE '[]'::jsonb END
+        ) AS entry(value)
+        WHERE strpos(upper(entry.value), upper(%s)) > 0
+    )"""
+    for field in ("courses", "topics")
+}
+
+
 def shared_list_contains(field: Literal["courses", "topics"], term: str) -> models.Q:
+    """Profiles that share ``field`` and list an entry containing ``term``."""
     return models.Q(visible_fields__contains=[field]) & models.Q(
-        RawSQL(
-            f"""EXISTS (
-                SELECT 1 FROM jsonb_array_elements_text("{field}") AS entry(value)
-                WHERE strpos(upper(entry.value), upper(%s)) > 0
-            )""",
-            (term,),
-            output_field=models.BooleanField(),
-        )
+        RawSQL(SHARED_LIST_SQL[field], (term,), output_field=models.BooleanField())
     )
 
 

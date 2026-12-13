@@ -635,6 +635,39 @@ def test_people_search_only_matches_punctuation_inside_visible_list_values():
         assert [item["username"] for item in response.data["items"]] == expected
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("stored", [{"course": "CS 101"}, "CS 101", 101])
+def test_people_search_skips_profiles_whose_lists_are_not_arrays(stored):
+    from django.contrib.auth import get_user_model
+    from rest_framework.test import APIClient
+
+    from accounts.models import StudentProfile
+
+    def student(name):
+        user = get_user_model().objects.create(username=name)
+        return Account.objects.create(user=user, account_type="student", username=name)
+
+    viewer = APIClient()
+    viewer.force_authenticate(user=student("viewer").user)
+    StudentProfile.objects.create(
+        account=student("listed"),
+        courses=["CS 101"],
+        topics=["CS theory"],
+        visible_fields=["courses", "topics"],
+    )
+    # The API never writes a non-array; this stands in for a row that got one
+    # some other way.
+    malformed = StudentProfile.objects.create(
+        account=student("malformed"), visible_fields=["courses", "topics"]
+    )
+    StudentProfile.objects.filter(pk=malformed.pk).update(courses=stored, topics=stored)
+
+    for params in ({"course": "CS"}, {"topic": "CS"}, {"q": "CS"}):
+        response = viewer.get("/people", params)
+        assert response.status_code == 200
+        assert [item["username"] for item in response.data["items"]] == ["listed"]
+
+
 @pytest.fixture
 def account_moderator() -> Any:
     moderator = get_user_model().objects.create_user(username="moderator", is_staff=True)

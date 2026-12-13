@@ -19,7 +19,7 @@
 	import Link2 from '@lucide/svelte/icons/link-2';
 	import Search from '@lucide/svelte/icons/search';
 	import Hash from '@lucide/svelte/icons/hash';
-	import { pollMessages, mergeMessages } from './history';
+	import { pollMessages, mergeMessages, snapshotIds } from './history';
 	import EmojiPicker from './EmojiPicker.svelte';
 	import ChatThread from './ChatThread.svelte';
 	import Attachment from './Attachment.svelte';
@@ -215,7 +215,7 @@
 		const current = generation;
 		try {
 			const refreshPanels = ++refreshCount % 3 === 0;
-			const visible = refreshPanels ? messages.slice(-250).map((m) => m.id) : [];
+			const visible = refreshPanels ? snapshotIds(messages, refreshCount / 3) : [];
 			const page = await pollMessages<Message>(base() + '/messages', cursor, visible);
 			if (current !== generation) return;
 			const previous = cursor;

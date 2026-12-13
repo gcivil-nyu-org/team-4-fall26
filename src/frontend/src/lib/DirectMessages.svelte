@@ -14,7 +14,7 @@
 	import Ballot from './Ballot.svelte';
 	import ComposerTools from './ComposerTools.svelte';
 	import Send from '@lucide/svelte/icons/send';
-	import { pollMessages, mergeMessages } from './history';
+	import { pollMessages, mergeMessages, snapshotIds } from './history';
 	import EmojiPicker from './EmojiPicker.svelte';
 	import ChatThread from './ChatThread.svelte';
 	import Attachment from './Attachment.svelte';
@@ -241,7 +241,7 @@
 		const current = generation;
 		try {
 			const refreshPanels = ++refreshCount % 3 === 0;
-			const visible = refreshPanels ? messages.slice(-250).map((m) => m.id) : [];
+			const visible = refreshPanels ? snapshotIds(messages, refreshCount / 3) : [];
 			const page = await pollMessages<DirectMessage>(base(), cursor, visible);
 			if (current !== generation) return;
 

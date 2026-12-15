@@ -1,0 +1,68 @@
+@import 'tailwindcss';
+/*
+	Newsreader (landing statements) and Instrument Serif (city list), subset by
+	fonts/subset.py. OFL; see /Newsreader-LICENSE.txt and /InstrumentSerif-LICENSE.txt.
+*/
+@import '../lib/fonts/global.css';
+
+:root {
+	font-family:
+		Inter,
+		ui-sans-serif,
+		-apple-system,
+		BlinkMacSystemFont,
+		'Segoe UI',
+		sans-serif;
+	font-synthesis: none;
+	--color-text: #222222;
+	--color-muted: #6a6a6a;
+	--color-border: #dddddd;
+	--color-brand: #ff385c;
+	--color-brand-hover: #d90b3e;
+	color: var(--color-text);
+	background: #ffffff;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	min-width: 320px;
+	min-height: 100vh;
+	margin: 0;
+	-webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+	font: inherit;
+}
+
+a {
+	color: inherit;
+	text-decoration: none;
+}
+
+:focus-visible {
+	outline: 3px solid rgb(255 56 92 / 25%);
+	outline-offset: 3px;
+}
+
+@theme inline {
+	--color-card: var(--panel, white);
+	--color-card-foreground: var(--ink, #232428);
+	--color-foreground: var(--ink, #232428);
+	--color-secondary: var(--well, #f4f4f5);
+	--color-secondary-foreground: var(--ink, #232428);
+	--color-muted-foreground: var(--muted, #5c6068);
+}
+
+@theme inline {
+	--color-primary: var(--control-primary, #5865f2);
+	--color-primary-foreground: white;
+	--color-background: var(--panel, white);
+	--color-input: var(--line, #d9dce1);
+	--color-ring: var(--accent, #5865f2);
+	--color-destructive: var(--danger, #ba3041);
+}
